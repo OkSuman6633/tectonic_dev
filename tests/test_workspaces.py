@@ -166,8 +166,8 @@ async def test_telemetry_reaches_only_its_owner():
     def drain(q: asyncio.Queue) -> list[str]:
         return [q.get_nowait()["type"] for _ in range(q.qsize())]
 
-    assert drain(alice_q) == ["HELLO", "AGENT_CREATED", "MODULE_STATE"]
-    assert drain(bob_q) == ["HELLO", "AGENT_STATE_CHANGE", "MODULE_STATE"]
+    assert drain(alice_q) == ["HELLO", "AGENT_CREATED", "REPLAY_END", "MODULE_STATE"]
+    assert drain(bob_q) == ["HELLO", "REPLAY_END", "AGENT_STATE_CHANGE", "MODULE_STATE"]
 
 
 async def test_each_user_picks_their_own_builder_model_and_sees_the_key_in_use(accounts, monkeypatch):
