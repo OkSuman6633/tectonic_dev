@@ -18,6 +18,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 _db_lock = threading.RLock()
 _local = threading.local()
+_all_connections: set[sqlite3.Connection] = set()
+_conn_generation = 0
 
 
 def data_dir() -> Path:
@@ -36,29 +38,44 @@ def get_connection() -> sqlite3.Connection:
     db_file = str(get_db_path())
     conn = getattr(_local, "connection", None)
     conn_path = getattr(_local, "connection_path", None)
+    conn_gen = getattr(_local, "connection_gen", -1)
 
-    if conn is None or conn_path != db_file:
-        conn = sqlite3.connect(db_file, timeout=20.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA foreign_keys = ON;")
-        _local.connection = conn
-        _local.connection_path = db_file
+    with _db_lock:
+        current_gen = _conn_generation
+        if conn is None or conn_path != db_file or conn_gen != current_gen:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                _all_connections.discard(conn)
+            conn = sqlite3.connect(db_file, timeout=20.0, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
+            conn.execute("PRAGMA foreign_keys = ON;")
+            _all_connections.add(conn)
+            _local.connection = conn
+            _local.connection_path = db_file
+            _local.connection_gen = current_gen
 
     return conn
 
 
 def close_connections() -> None:
-    """Close the current thread's cached SQLite connection (used before DB restore/teardown)."""
-    conn = getattr(_local, "connection", None)
-    if conn is not None:
-        try:
-            conn.close()
-        except Exception:
-            pass
+    """Close all cached SQLite connections across threads (used before DB restore/teardown)."""
+    global _conn_generation
+    with _db_lock:
+        _conn_generation += 1
+        for conn in list(_all_connections):
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _all_connections.clear()
     _local.connection = None
     _local.connection_path = None
+    _local.connection_gen = -1
 
 
 def init_db() -> None:
