@@ -500,23 +500,37 @@ const MeetingRoomFurniture = memo(function MeetingRoomFurniture({
             <meshStandardMaterial color="#3F4854" metalness={0.4} roughness={0.45} />
           </mesh>
         ))}
-        {/* Tabletop notebooks, laptop & ceramic centerpiece */}
-        <mesh position={[-0.7, 0.79, 0.25]} rotation={[0, 0.15, 0]} castShadow>
-          <boxGeometry args={[0.32, 0.018, 0.24]} />
-          <meshStandardMaterial color="#2563EB" roughness={0.7} />
-        </mesh>
-        <mesh position={[0.65, 0.79, -0.22]} rotation={[0, -0.2, 0]} castShadow>
-          <boxGeometry args={[0.3, 0.018, 0.22]} />
-          <meshStandardMaterial color="#F8FAFC" roughness={0.8} />
-        </mesh>
+        {/* Tabletop notebooks, pens & ceramic centerpiece flush on tabletop (y = 0.7825) */}
+        <group position={[-0.7, 0.7825, 0.25]} rotation={[0, 0.15, 0]}>
+          <mesh position={[0, 0.009, 0]} castShadow>
+            <boxGeometry args={[0.32, 0.018, 0.24]} />
+            <meshStandardMaterial color="#2563EB" roughness={0.68} />
+          </mesh>
+          <mesh position={[0.04, 0.022, 0]} rotation={[Math.PI / 2, 0, -0.1]} castShadow>
+            <cylinderGeometry args={[0.005, 0.005, 0.16, 8]} />
+            <meshStandardMaterial color="#E2E8F0" metalness={0.6} roughness={0.3} />
+          </mesh>
+        </group>
+        <group position={[0.65, 0.7825, -0.22]} rotation={[0, -0.2, 0]}>
+          <mesh position={[0, 0.009, 0]} castShadow>
+            <boxGeometry args={[0.3, 0.018, 0.22]} />
+            <meshStandardMaterial color="#F8FAFC" roughness={0.8} />
+          </mesh>
+          <mesh position={[-0.03, 0.022, 0]} rotation={[Math.PI / 2, 0, 0.15]} castShadow>
+            <cylinderGeometry args={[0.005, 0.005, 0.15, 8]} />
+            <meshStandardMaterial color="#1E293B" metalness={0.5} roughness={0.35} />
+          </mesh>
+        </group>
         {/* Centerpiece mini plant */}
-        <PottedPlant position={[0, 0.78, 0]} scale={0.45} potColor="#E8DFD1" />
-        {/* Meeting Chairs tucked neatly around table */}
+        <PottedPlant position={[0, 0.7825, 0]} scale={0.45} potColor="#E8DFD1" />
+        {/* 6 Meeting Chairs tucked neatly around table */}
         {[
           [-0.85, 1.02, Math.PI],
           [0.85, 1.02, Math.PI],
           [-0.85, -1.02, 0],
           [0.85, -1.02, 0],
+          [-1.74, 0, Math.PI / 2],
+          [1.74, 0, -Math.PI / 2],
         ].map(([cx, cz, ry], idx) => (
           <group key={idx} position={[cx, 0, cz]} rotation={[0, ry, 0]}>
             <RoundedBox args={[0.48, 0.065, 0.46]} radius={0.025} position={[0, 0.44, 0]} castShadow>
@@ -621,16 +635,20 @@ const LoungeAndCafeArea = memo(function LoungeAndCafeArea({
           </mesh>
           {[0, 2.1, 4.2].map((ang, i) => (
             <mesh key={i} position={[Math.cos(ang) * 0.34, 0.2, Math.sin(ang) * 0.34]} castShadow>
-              <cylinderGeometry args={[0.026, 0.02, 0.4, 8]} />
+              <cylinderGeometry args={[0.026, 0.02, 0.4, 10]} />
               <meshStandardMaterial color="#7C5A3C" roughness={0.72} />
             </mesh>
           ))}
-          <mesh position={[-0.12, 0.44, 0.06]} rotation={[0, 0.4, 0]} castShadow>
+          <mesh position={[-0.12, 0.4375, 0.06]} rotation={[0, 0.4, 0]} castShadow>
             <boxGeometry args={[0.28, 0.02, 0.22]} />
             <meshStandardMaterial color="#F8FAFC" roughness={0.8} />
           </mesh>
-          <mesh position={[0.18, 0.47, -0.08]} castShadow>
-            <cylinderGeometry args={[0.045, 0.04, 0.09, 12]} />
+          <mesh position={[0.18, 0.4305, -0.08]} receiveShadow>
+            <cylinderGeometry args={[0.055, 0.058, 0.006, 20]} />
+            <meshStandardMaterial color="#A87C52" roughness={0.85} />
+          </mesh>
+          <mesh position={[0.18, 0.4785, -0.08]} castShadow>
+            <cylinderGeometry args={[0.045, 0.04, 0.09, 20]} />
             <meshStandardMaterial color="#D97706" roughness={0.4} />
           </mesh>
         </group>
@@ -638,21 +656,25 @@ const LoungeAndCafeArea = memo(function LoungeAndCafeArea({
         {/* Warm brass standing floor lamp */}
         <group position={[1.45, 0, 0.65]}>
           <mesh position={[0, 0.025, 0]} castShadow>
-            <cylinderGeometry args={[0.2, 0.22, 0.05, 16]} />
+            <cylinderGeometry args={[0.2, 0.22, 0.05, 24]} />
             <meshStandardMaterial color="#B48A5A" metalness={0.55} roughness={0.35} />
           </mesh>
-          <mesh position={[0, 0.85, 0]} castShadow>
-            <cylinderGeometry args={[0.022, 0.022, 1.65, 10]} />
+          <mesh position={[0, 0.87, 0]} castShadow>
+            <cylinderGeometry args={[0.022, 0.022, 1.69, 14]} />
             <meshStandardMaterial color="#B48A5A" metalness={0.55} roughness={0.35} />
           </mesh>
           <mesh position={[0, 1.72, 0]} castShadow>
-            <cylinderGeometry args={[0.16, 0.26, 0.34, 18]} />
+            <cylinderGeometry args={[0.16, 0.26, 0.34, 24]} />
             <meshStandardMaterial
               color="#FFF7E6"
               emissive="#FDE68A"
               emissiveIntensity={isDark ? 2.3 : 0.55}
               roughness={0.8}
             />
+          </mesh>
+          <mesh position={[0, 1.90, 0]} castShadow>
+            <sphereGeometry args={[0.026, 12, 10]} />
+            <meshStandardMaterial color="#B48A5A" metalness={0.62} roughness={0.3} />
           </mesh>
           {isDark && (
             <>
@@ -997,7 +1019,7 @@ function OfficeEnvironmentImpl({ layout, isDark = false }: { layout: OfficeLayou
         </mesh>
 
         {/* Structural Cross-Tie Girders connecting back wall upper lintel beam to the track rail */}
-        {[-5.4, 0.0, 5.8].map((gx, i) => {
+        {[-4.6, 1.2, 7.8].map((gx, i) => {
           const tieZ = (minZ + -4.6) / 2;
           const tieLen = Math.abs(-4.6 - minZ);
           return (
@@ -1014,8 +1036,8 @@ function OfficeEnvironmentImpl({ layout, isDark = false }: { layout: OfficeLayou
           <meshStandardMaterial color="#0F172A" roughness={0.4} metalness={0.8} />
         </mesh>
 
-        {/* Warm Ceiling Pendant Lamps suspended cleanly with full support drop rods */}
-        {[-5.4, 0.0, 5.8].map((lx, i) => {
+        {/* Warm Ceiling Pendant Lamps suspended cleanly aligned over Engineering Floor, Center Aisle & Meeting Table */}
+        {[-4.6, 1.2, 7.8].map((lx, i) => {
           const lampY = 2.65;
           const trackY = 3.50;
           const dropHeight = trackY - lampY;

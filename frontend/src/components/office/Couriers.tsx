@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, Line } from '@react-three/drei';
 import type { Group } from 'three';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
@@ -143,10 +143,29 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
   const deskPos = layout.desks[id] ?? ([0, OFFICE_FLOOR_Y, 0] as Vec3);
   const deskYaw = layout.deskRotations[id] ?? Math.PI;
   // Exact seated position directly in the ergonomic desk chair
-  const chairPos = useMemo<Vec3>(() => [deskPos[0], deskPos[1], deskPos[2] + 0.5], [deskPos]);
+  const chairPos = useMemo<Vec3>(() => [deskPos[0], deskPos[1], deskPos[2] + 0.54], [deskPos]);
 
   const groupRef = useRef<Group>(null);
+  const gl = useThree((s) => s.gl);
   const [hovered, setHovered] = useState(false);
+
+  // Ensure hover state clears cleanly if the cursor leaves the canvas, drags, or loses focus
+  useEffect(() => {
+    if (!hovered) return;
+    const clearHover = () => {
+      document.body.style.cursor = '';
+      setHovered(false);
+    };
+    const dom = gl.domElement;
+    dom.addEventListener('pointerleave', clearHover);
+    dom.addEventListener('pointerdown', clearHover);
+    window.addEventListener('blur', clearHover);
+    return () => {
+      dom.removeEventListener('pointerleave', clearHover);
+      dom.removeEventListener('pointerdown', clearHover);
+      window.removeEventListener('blur', clearHover);
+    };
+  }, [hovered, gl]);
 
   const [tagState, setTagState] = useState<{
     statusText: string;
@@ -274,6 +293,7 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
       onDoubleClick={onClick}
       onPointerOver={hover(true)}
       onPointerOut={hover(false)}
+      onPointerCancel={hover(false)}
     >
       <HumanCharacter appearance={appearance} poseRef={poseRef} />
 
@@ -364,7 +384,26 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
   laneOffset,
 }: RunnerActorProps) {
   const groupRef = useRef<Group>(null);
+  const gl = useThree((s) => s.gl);
   const [hovered, setHovered] = useState(false);
+
+  // Ensure hover state clears cleanly if the cursor leaves the canvas, drags, or loses focus
+  useEffect(() => {
+    if (!hovered) return;
+    const clearHover = () => {
+      document.body.style.cursor = '';
+      setHovered(false);
+    };
+    const dom = gl.domElement;
+    dom.addEventListener('pointerleave', clearHover);
+    dom.addEventListener('pointerdown', clearHover);
+    window.addEventListener('blur', clearHover);
+    return () => {
+      dom.removeEventListener('pointerleave', clearHover);
+      dom.removeEventListener('pointerdown', clearHover);
+      window.removeEventListener('blur', clearHover);
+    };
+  }, [hovered, gl]);
 
   const [badgeState, setBadgeState] = useState<{
     phase: RunnerPhase;
@@ -837,6 +876,7 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
         rotation={[0, Math.PI, 0]}
         onPointerOver={() => setHovered(true)}
         onPointerOut={() => setHovered(false)}
+        onPointerCancel={() => setHovered(false)}
       >
         <HumanCharacter appearance={appearance} poseRef={poseRef} />
 

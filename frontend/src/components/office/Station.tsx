@@ -109,14 +109,13 @@ function StationImpl({
   id,
   position,
   facingYaw = Math.PI,
-  showLabel,
   isDark: propIsDark,
 }: {
   id: string;
   position: Vec3;
   facingYaw?: number;
   palette?: OfficePalette;
-  showLabel: boolean;
+  showLabel?: boolean;
   isDark?: boolean;
 }) {
   const hookIsDark = useIsDarkMode();
@@ -251,45 +250,45 @@ function StationImpl({
           <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
 
-        {(showLabel || inAction || hovered || selected) && (
-          <Html position={[0, isCoreTarget ? 4.25 : 2.65, 0]} center distanceFactor={15} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-            <div
-              className={`office-tag flex min-w-[152px] max-w-[225px] flex-col rounded-xl border px-2.5 py-1.5 shadow-lg transition-all ${selected
-                ? isMemory || isProcess
-                  ? isStm || id === 'finops'
-                    ? 'border-cyan-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-cyan-500/20'
-                    : 'border-purple-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-purple-500/20'
-                  : 'border-amber-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-amber-500/20'
+        <Html position={[0, isCoreTarget ? 4.25 : 2.65, 0]} center distanceFactor={15} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+          <div
+            className={`office-tag flex min-w-[152px] max-w-[225px] flex-col rounded-xl border px-2.5 py-1.5 shadow-lg transition-all ${selected
+              ? isMemory || isProcess
+                ? isStm || id === 'finops'
+                  ? 'border-cyan-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-cyan-500/20'
+                  : 'border-purple-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-purple-500/20'
+                : 'border-amber-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-amber-500/20'
+              : hovered
+                ? 'border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50 shadow-xl'
                 : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50'
-                }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="truncate text-[11.5px] font-semibold text-slate-900 dark:text-white">{mod.label}</span>
-                <span
-                  className="rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-slate-950"
-                  style={{ backgroundColor: sectionAccent }}
-                >
-                  {mod.category}
-                </span>
-              </div>
-              <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
-                <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: stateStyle.color }} />
-                  {stateStyle.label}
-                </span>
-                <span className="font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
-                  {mod.totalCalls} calls{mod.activeCalls > 0 ? ` · ${mod.activeCalls} active` : ''}
-                </span>
-              </div>
-              {mod.lastOperation && (
-                <div className="mt-0.5 truncate border-t border-slate-200 dark:border-slate-700/80 pt-0.5 font-mono text-[9.5px] text-blue-600 dark:text-cyan-300">
-                  {mod.lastOperation}
-                  {mod.lastAgent ? ` · ${mod.lastAgent}` : ''}
-                </div>
-              )}
+              }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="truncate text-[11.5px] font-semibold text-slate-900 dark:text-white">{mod.label}</span>
+              <span
+                className="rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-slate-950"
+                style={{ backgroundColor: sectionAccent }}
+              >
+                {mod.category}
+              </span>
             </div>
-          </Html>
-        )}
+            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
+              <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: stateStyle.color }} />
+                {stateStyle.label}
+              </span>
+              <span className="font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                {mod.totalCalls} calls{mod.activeCalls > 0 ? ` · ${mod.activeCalls} active` : ''}
+              </span>
+            </div>
+            {mod.lastOperation && (
+              <div className="mt-0.5 truncate border-t border-slate-200 dark:border-slate-700/80 pt-0.5 font-mono text-[9.5px] text-blue-600 dark:text-cyan-300">
+                {mod.lastOperation}
+                {mod.lastAgent ? ` · ${mod.lastAgent}` : ''}
+              </div>
+            )}
+          </div>
+        </Html>
       </group>
     );
   }
@@ -405,41 +404,41 @@ function StationImpl({
         </group>
       </group>
 
-      {(showLabel || inAction || hovered || selected) && (
-        <Html position={[0, towerHeight + 0.9, 0]} center distanceFactor={15} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-          <div
-            className={`office-tag flex min-w-[152px] max-w-[225px] flex-col rounded-xl border px-2.5 py-1.5 shadow-lg transition-all ${selected
-              ? 'border-cyan-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-cyan-500/15'
+      <Html position={[0, towerHeight + 0.9, 0]} center distanceFactor={15} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+        <div
+          className={`office-tag flex min-w-[152px] max-w-[225px] flex-col rounded-xl border px-2.5 py-1.5 shadow-lg transition-all ${selected
+            ? 'border-cyan-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-cyan-500/15'
+            : hovered
+              ? 'border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50 shadow-xl'
               : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50'
-              }`}
-          >
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-[11.5px] font-semibold text-slate-900 dark:text-white">{mod.label}</span>
-              <span
-                className="rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-slate-950"
-                style={{ backgroundColor: accent }}
-              >
-                {mod.category}
-              </span>
-            </div>
-            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: stateStyle.color }} />
-                {stateStyle.label}
-              </span>
-              <span className="font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
-                {mod.totalCalls} calls{mod.activeCalls > 0 ? ` · ${mod.activeCalls} active` : ''}
-              </span>
-            </div>
-            {mod.lastOperation && (
-              <div className="mt-0.5 truncate border-t border-slate-200 dark:border-slate-700/80 pt-0.5 font-mono text-[9.5px] text-blue-600 dark:text-cyan-300">
-                {mod.lastOperation}
-                {mod.lastAgent ? ` · ${mod.lastAgent}` : ''}
-              </div>
-            )}
+            }`}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="truncate text-[11.5px] font-semibold text-slate-900 dark:text-white">{mod.label}</span>
+            <span
+              className="rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-slate-950"
+              style={{ backgroundColor: accent }}
+            >
+              {mod.category}
+            </span>
           </div>
-        </Html>
-      )}
+          <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
+            <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: stateStyle.color }} />
+              {stateStyle.label}
+            </span>
+            <span className="font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+              {mod.totalCalls} calls{mod.activeCalls > 0 ? ` · ${mod.activeCalls} active` : ''}
+            </span>
+          </div>
+          {mod.lastOperation && (
+            <div className="mt-0.5 truncate border-t border-slate-200 dark:border-slate-700/80 pt-0.5 font-mono text-[9.5px] text-blue-600 dark:text-cyan-300">
+              {mod.lastOperation}
+              {mod.lastAgent ? ` · ${mod.lastAgent}` : ''}
+            </div>
+          )}
+        </div>
+      </Html>
     </group>
   );
 }
