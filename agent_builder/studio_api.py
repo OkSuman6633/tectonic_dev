@@ -32,10 +32,13 @@ def auth_enabled() -> bool:
 
 def install(app) -> None:
     from . import model_settings  # noqa: F401  (registers each user's own Builder model)
+    from .api_v1 import keys_compat_router, v1_router
     from .connectors_api import router as connectors_router
     from .media_api import router as media_router
 
     app.include_router(router)
+    app.include_router(v1_router)
+    app.include_router(keys_compat_router)
     # Images generated in the chat, served to their owner only.
     app.include_router(media_router)
     # The chat's secure "connect a data source" form (credentials never pass through the agents).

@@ -13,6 +13,7 @@ import {
   LogOut,
   UserCircle2,
   Gem,
+  KeyRound,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useAgentStudioStore, type StudioTab } from './store/useAgentStudioStore';
@@ -22,6 +23,7 @@ import { Dock } from './workspace/Dock';
 import { UnifiedStudioTab } from './components/studio/UnifiedStudioTab';
 import { PRESETS, useWorkspaceStore, type PresetId, type WindowId } from './workspace/useWorkspaceStore';
 import { refreshAllViews } from './workspace/refreshAllViews';
+import { ApiKeysModal } from './components/settings/ApiKeysModal';
 import { ModelSettingsModal } from './components/settings/ModelSettingsModal';
 import { PlanPicker } from './components/plans/PlanPicker';
 import { PlanReportPanel } from './components/plans/PlanReportPanel';
@@ -118,6 +120,7 @@ export const App: React.FC = () => {
   }, [agentDropdownOpen]);
   const [planName, setPlanName] = useState<string | null>(null);
   const [showPlanModal, setShowPlanModal] = useState(false);
+  const [showApiKeysModal, setShowApiKeysModal] = useState(false);
   const [planExpired, setPlanExpired] = useState(false);
   const signedIn = getUser();
   const builderModelLabel = studioSettings
@@ -298,6 +301,16 @@ export const App: React.FC = () => {
             <span>{planName ?? 'Plan'}</span>
           </button>
 
+          {/* Developer API Keys & Docs Portal */}
+          <button
+            onClick={() => setShowApiKeysModal(true)}
+            className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+            title="Manage API Keys & access Tectonic /v1 Developer API"
+          >
+            <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span className="hidden md:inline">API Keys</span>
+          </button>
+
           {/* Re-sync agents, files, sessions and history with the backend (the conversation is kept) */}
           <button
             onClick={() => refreshAllViews()}
@@ -360,6 +373,9 @@ export const App: React.FC = () => {
 
       {/* Builder model (Claude or Gemini) and provider API keys */}
       {showEnvModal && <ModelSettingsModal onClose={() => setShowEnvModal(false)} />}
+
+      {/* Developer API Keys Portal */}
+      {showApiKeysModal && <ApiKeysModal onClose={() => setShowApiKeysModal(false)} />}
 
       {/* Change plan + live plan usage */}
       {showPlanModal && (

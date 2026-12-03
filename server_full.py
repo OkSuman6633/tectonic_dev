@@ -464,7 +464,7 @@ if FRONTEND_DIR.exists():
     if (FRONTEND_DIR / "assets").exists():
         app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIR / "assets")), name="assets")
 
-    _API_PREFIXES = ("api", "auth", "health", "healthz", "modules", "directory", "studio", "connectors", "media",
+    _API_PREFIXES = ("api", "v1", "auth", "health", "healthz", "modules", "directory", "studio", "connectors", "media",
                      "run", "apps", "list-apps", "ws")
 
     @app.get("/{path:path}")
