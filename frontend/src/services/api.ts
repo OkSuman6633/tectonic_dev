@@ -1290,6 +1290,95 @@ class ApiService {
       return false;
     }
   }
+
+  // --- Developer Portal & API Key Management ---
+  public async listApiKeys(): Promise<import('../types/agent').ApiKeyListResponse> {
+    const res = await fetch('/api/keys');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || err.error?.message || 'Failed to load API keys');
+    }
+    return await res.json();
+  }
+
+  public async createApiKey(payload: {
+    username: string;
+    password: string;
+    name: string;
+    scopes?: string[];
+    allowed_agents?: string[];
+    rate_limit_rpm?: number | null;
+    expires_in_days?: number | null;
+  }): Promise<import('../types/agent').ApiKeyCreateResponse> {
+    const res = await fetch('/api/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || err.error?.message || 'Failed to generate API key');
+    }
+    return await res.json();
+  }
+
+  public async updateApiKey(
+    keyId: string,
+    payload: {
+      name?: string;
+      scopes?: string[];
+      allowed_agents?: string[];
+      rate_limit_rpm?: number | null;
+      expires_in_days?: number | null;
+    }
+  ): Promise<{ api_key: import('../types/agent').ApiKeyRecord }> {
+    const res = await fetch(`/api/keys/${encodeURIComponent(keyId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || err.error?.message || 'Failed to update API key');
+    }
+    return await res.json();
+  }
+
+  public async rotateApiKey(
+    keyId: string,
+    payload: { username: string; password: string; grace_seconds?: number }
+  ): Promise<import('../types/agent').ApiKeyCreateResponse> {
+    const res = await fetch(`/api/keys/${encodeURIComponent(keyId)}/rotate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || err.error?.message || 'Failed to rotate API key');
+    }
+    return await res.json();
+  }
+
+  public async revokeApiKey(keyId: string): Promise<void> {
+    const res = await fetch(`/api/keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || err.error?.message || 'Failed to revoke API key');
+    }
+  }
+
+  public async getApiUsage(keyId?: string, limit: number = 50): Promise<import('../types/agent').ApiUsageSummary> {
+    const url = keyId
+      ? `/api/keys/${encodeURIComponent(keyId)}/usage?limit=${limit}`
+      : `/api/usage?limit=${limit}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || err.error?.message || 'Failed to load API usage');
+    }
+    return await res.json();
+  }
 }
 
 export const api = new ApiService();

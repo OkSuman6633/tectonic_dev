@@ -135,6 +135,51 @@ def init_db() -> None:
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_conversations_user_updated ON conversations(user_id, updated_at DESC);")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS api_keys (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    key_prefix TEXT NOT NULL,
+                    key_hash TEXT NOT NULL UNIQUE,
+                    scopes_json TEXT NOT NULL DEFAULT '["*"]',
+                    allowed_agents_json TEXT NOT NULL DEFAULT '["*"]',
+                    rate_limit_rpm INTEGER,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    expires_at REAL,
+                    last_used_at REAL,
+                    last_used_ip TEXT,
+                    total_requests INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    revoked_at REAL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_created ON api_keys(user_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS api_usage_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    key_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    agent_id TEXT,
+                    status_code INTEGER NOT NULL,
+                    latency_ms REAL NOT NULL DEFAULT 0,
+                    tokens_used INTEGER NOT NULL DEFAULT 0,
+                    ip TEXT,
+                    created_at REAL NOT NULL
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_api_usage_key_created ON api_usage_logs(key_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_api_usage_user_created ON api_usage_logs(user_id, created_at DESC);")
 
         _migrate_legacy_data(conn)
 
@@ -619,3 +664,306 @@ class ConversationRepository:
             _cloud_sync(immediate=False)
             return True
         return False
+
+
+# --- ApiKeyRepository & ApiUsageRepository --------------------------------------------------------
+class ApiKeyRepository:
+    """CRUD and lookup for API keys (hash-only storage, instant GCS sync on mutations)."""
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        try:
+            d["scopes"] = json.loads(d.pop("scopes_json", '["*"]') or '["*"]')
+        except Exception:
+            d["scopes"] = ["*"]
+        try:
+            d["allowed_agents"] = json.loads(d.pop("allowed_agents_json", '["*"]') or '["*"]')
+        except Exception:
+            d["allowed_agents"] = ["*"]
+        return d
+
+    @staticmethod
+    def create(
+        *,
+        key_id: str,
+        user_id: str,
+        name: str,
+        key_prefix: str,
+        key_hash: str,
+        scopes: list[str] | None = None,
+        allowed_agents: list[str] | None = None,
+        rate_limit_rpm: int | None = None,
+        expires_at: float | None = None,
+    ) -> dict[str, Any]:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        scopes_json = json.dumps(list(scopes or ["*"]))
+        allowed_json = json.dumps(list(allowed_agents or ["*"]))
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO api_keys (
+                        id, user_id, name, key_prefix, key_hash,
+                        scopes_json, allowed_agents_json, rate_limit_rpm,
+                        status, expires_at, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+                    """,
+                    (
+                        key_id, user_id, name, key_prefix, key_hash,
+                        scopes_json, allowed_json, rate_limit_rpm,
+                        expires_at, now, now,
+                    ),
+                )
+        row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+        if row is None:
+            raise RuntimeError(f"Failed to create API key {key_id}")
+        _cloud_sync(immediate=True)
+        return ApiKeyRepository._row_to_dict(row)
+
+    @staticmethod
+    def get_by_hash(key_hash: str) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        cur = conn.execute("SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,))
+        row = cur.fetchone()
+        return ApiKeyRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def get(user_id: str, key_id: str) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        cur = conn.execute("SELECT * FROM api_keys WHERE id = ? AND user_id = ?", (key_id, user_id))
+        row = cur.fetchone()
+        return ApiKeyRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def list_by_user(user_id: str) -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        cur = conn.execute(
+            "SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,),
+        )
+        return [ApiKeyRepository._row_to_dict(r) for r in cur.fetchall()]
+
+    @staticmethod
+    def update(
+        user_id: str,
+        key_id: str,
+        *,
+        name: str | None = None,
+        scopes: list[str] | None = None,
+        allowed_agents: list[str] | None = None,
+        rate_limit_rpm: int | None = None,
+        clear_rate_limit: bool = False,
+        expires_at: float | None = None,
+        clear_expires_at: bool = False,
+    ) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            existing = conn.execute("SELECT * FROM api_keys WHERE id = ? AND user_id = ?", (key_id, user_id)).fetchone()
+            if existing is None:
+                return None
+            new_name = name if name is not None else existing["name"]
+            new_scopes = json.dumps(list(scopes)) if scopes is not None else existing["scopes_json"]
+            new_allowed = json.dumps(list(allowed_agents)) if allowed_agents is not None else existing["allowed_agents_json"]
+            new_rpm = None if clear_rate_limit else (rate_limit_rpm if rate_limit_rpm is not None else existing["rate_limit_rpm"])
+            new_exp = None if clear_expires_at else (expires_at if expires_at is not None else existing["expires_at"])
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE api_keys
+                    SET name = ?, scopes_json = ?, allowed_agents_json = ?,
+                        rate_limit_rpm = ?, expires_at = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (new_name, new_scopes, new_allowed, new_rpm, new_exp, now, key_id, user_id),
+                )
+        row = conn.execute("SELECT * FROM api_keys WHERE id = ? AND user_id = ?", (key_id, user_id)).fetchone()
+        _cloud_sync(immediate=True)
+        return ApiKeyRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def revoke(user_id: str, key_id: str, *, grace_until: float | None = None) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                if grace_until is not None and grace_until > now:
+                    cur = conn.execute(
+                        """
+                        UPDATE api_keys
+                        SET expires_at = CASE
+                                WHEN expires_at IS NULL OR expires_at > ? THEN ?
+                                ELSE expires_at
+                            END,
+                            updated_at = ?
+                        WHERE id = ? AND user_id = ? AND status = 'active'
+                        """,
+                        (grace_until, grace_until, now, key_id, user_id),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        UPDATE api_keys
+                        SET status = 'revoked', revoked_at = COALESCE(revoked_at, ?), updated_at = ?
+                        WHERE id = ? AND user_id = ?
+                        """,
+                        (now, now, key_id, user_id),
+                    )
+            if cur.rowcount == 0:
+                return None
+        row = conn.execute("SELECT * FROM api_keys WHERE id = ? AND user_id = ?", (key_id, user_id)).fetchone()
+        _cloud_sync(immediate=True)
+        return ApiKeyRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def touch_usage(key_id: str, *, ip: str | None = None, tokens: int = 0) -> None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE api_keys
+                    SET last_used_at = ?,
+                        last_used_ip = COALESCE(?, last_used_ip),
+                        total_requests = total_requests + 1,
+                        total_tokens = total_tokens + ?
+                    WHERE id = ?
+                    """,
+                    (now, ip, max(0, int(tokens)), key_id),
+                )
+
+
+class ApiUsageRepository:
+    """Recent API request audit log and aggregate counters per user/key."""
+
+    _MAX_LOGS_PER_USER = 500
+
+    @staticmethod
+    def record(
+        *,
+        key_id: str,
+        user_id: str,
+        method: str,
+        path: str,
+        agent_id: str | None = None,
+        status_code: int = 200,
+        latency_ms: float = 0.0,
+        tokens_used: int = 0,
+        ip: str | None = None,
+    ) -> None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO api_usage_logs (
+                        key_id, user_id, method, path, agent_id,
+                        status_code, latency_ms, tokens_used, ip, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        key_id, user_id, method[:16], path[:240],
+                        (agent_id or "")[:120] or None, int(status_code),
+                        round(float(latency_ms), 2), max(0, int(tokens_used)),
+                        (ip or "")[:64] or None, now,
+                    ),
+                )
+                # Keep table bounded per account to keep SQLite small.
+                conn.execute(
+                    """
+                    DELETE FROM api_usage_logs
+                    WHERE user_id = ? AND id NOT IN (
+                        SELECT id FROM api_usage_logs
+                        WHERE user_id = ?
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT ?
+                    )
+                    """,
+                    (user_id, user_id, ApiUsageRepository._MAX_LOGS_PER_USER),
+                )
+        ApiKeyRepository.touch_usage(key_id, ip=ip, tokens=tokens_used)
+        _cloud_sync(immediate=False)
+
+    @staticmethod
+    def summary_for_user(user_id: str, *, key_id: str | None = None, limit: int = 50) -> dict[str, Any]:
+        init_db()
+        conn = get_connection()
+        params: list[Any] = [user_id]
+        where = "WHERE user_id = ?"
+        if key_id:
+            where += " AND key_id = ?"
+            params.append(key_id)
+
+        agg = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS logged_requests,
+                SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS error_requests,
+                AVG(latency_ms) AS avg_latency_ms,
+                COALESCE(SUM(tokens_used), 0) AS total_tokens
+            FROM api_usage_logs
+            {where}
+            """,
+            params,
+        ).fetchone()
+
+        key_totals = conn.execute(
+            f"""
+            SELECT
+                COALESCE(SUM(total_requests), 0) AS total_requests,
+                COALESCE(SUM(total_tokens), 0) AS key_total_tokens
+            FROM api_keys
+            {"WHERE user_id = ? AND id = ?" if key_id else "WHERE user_id = ?"}
+            """,
+            [user_id, key_id] if key_id else [user_id],
+        ).fetchone()
+
+        endpoints = conn.execute(
+            f"""
+            SELECT path, COUNT(*) AS count, AVG(latency_ms) AS avg_latency_ms
+            FROM api_usage_logs
+            {where}
+            GROUP BY path
+            ORDER BY count DESC
+            LIMIT 10
+            """,
+            params,
+        ).fetchall()
+
+        recent = conn.execute(
+            f"""
+            SELECT id, key_id, method, path, agent_id, status_code, latency_ms, tokens_used, ip, created_at
+            FROM api_usage_logs
+            {where}
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            [*params, max(1, min(200, int(limit)))],
+        ).fetchall()
+
+        return {
+            "total_requests": int(key_totals["total_requests"] or 0) if key_totals else 0,
+            "logged_requests": int(agg["logged_requests"] or 0) if agg else 0,
+            "error_requests": int(agg["error_requests"] or 0) if agg else 0,
+            "avg_latency_ms": round(float(agg["avg_latency_ms"] or 0.0), 1) if agg else 0.0,
+            "total_tokens": int(key_totals["key_total_tokens"] or 0) if key_totals else 0,
+            "top_endpoints": [
+                {"path": r["path"], "count": int(r["count"]), "avg_latency_ms": round(float(r["avg_latency_ms"] or 0.0), 1)}
+                for r in endpoints
+            ],
+            "recent": [dict(r) for r in recent],
+        }

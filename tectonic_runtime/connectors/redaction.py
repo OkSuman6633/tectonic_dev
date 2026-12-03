@@ -30,6 +30,7 @@ SECRET_PATTERNS: dict[str, re.Pattern[str]] = {
     "google_refresh_token": re.compile(r"\b1//[0-9A-Za-z_\-]{20,}"),
     "query_secret": re.compile(r"((?:access_token|appsecret_proof|client_secret|refresh_token|assertion)=)[^&\s\"']+", re.I),
     "bearer": re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*", re.I),
+    "tectonic_api_key": re.compile(r"\btec_live_[A-Za-z0-9_-]{16,}\b"),
 }
 
 _MIN_SECRET_LEN = 8
