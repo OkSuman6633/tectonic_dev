@@ -1,9 +1,26 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { ACESFilmicToneMapping, Vector3, type Material, type Mesh, type Texture } from 'three';
+import { ACESFilmicToneMapping, MOUSE, TOUCH, Vector3, type Material, type Mesh, type Texture } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import { Building2, Eye, EyeOff, Focus, LocateFixed, Play, RotateCcw, Users, Wrench, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  Building2,
+  Camera,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Focus,
+  Hand,
+  LocateFixed,
+  Orbit,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Users,
+  Wrench,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { shallow } from 'zustand/shallow';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
 import { startSimulation } from '../../services/telemetrySimulator';
@@ -16,48 +33,199 @@ import { Station } from './Station';
 import { Couriers } from './Couriers';
 import { OfficeEnvironment } from './OfficeEnvironment';
 import { layoutOffice, type OfficeLayout } from './officeLayout';
-import { getOfficeFocusTarget } from './officeCamera';
+import {
+  CAMERA_VIEW_PRESETS,
+  clampPanTarget,
+  computeCameraViewPosition,
+  computeCampusPanBounds,
+  getOfficeFocusTarget,
+  getOfficeRotationCenter,
+  stepOrbitAzimuth,
+  type CameraViewId,
+} from './officeCamera';
 import { ExternalCampus, type CampusActivityRefs } from './ExternalCampus';
 import { useIsDarkMode } from '../../hooks/useIsDarkMode';
 
 /** Warm isometric 3/4 room camera vector matching diorama framing with full campus visibility. */
 const VIEW_DIR = new Vector3(0.76, 0.64, 0.78).normalize();
-const LABELS_KEY = 'tectonic.office.labels';
+const LABELS_KEY = 'tectonic.office.employee_labels';
+export type NavInteractionMode = 'hand' | 'orbit';
 
-/** Glides the camera to frame the office, focus a selected employee or resource, reset angle, or step zoom. */
+/** Glides the camera to frame the office, focus a selected employee or resource, switch camera views, or step 360° orbit. */
 function CameraRig({
   layout,
   fitNonce,
   resetNonce,
   focusNonce,
+  centerNonce,
   zoomDelta,
   focusTarget,
+  navMode,
+  cameraView,
+  viewNonce,
+  rotateDelta,
 }: {
   layout: OfficeLayout;
   fitNonce: number;
   resetNonce: number;
   focusNonce: number;
+  centerNonce: number;
   zoomDelta: { step: number; nonce: number };
   focusTarget: [number, number, number] | null;
+  navMode: NavInteractionMode;
+  cameraView: CameraViewId;
+  viewNonce: number;
+  rotateDelta: { angle: number; nonce: number };
 }) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null;
   const aspect = useThree((s) => s.size.width / Math.max(1, s.size.height));
   const conversationEpoch = useTelemetryStore((s) => s.conversationEpoch);
   const goal = useRef<{ pos: Vector3; target: Vector3; until: number } | null>(null);
+  const didInitialFit = useRef(false);
 
+  const bounds = useMemo(() => computeCampusPanBounds(layout), [layout]);
+  const officeCenter = useMemo(() => getOfficeRotationCenter(layout), [layout]);
+
+  // Immediately cancel automated glides when user grabs/pans/rotates/zooms so camera never fights user drag
+  useEffect(() => {
+    if (!controls) return;
+    const onStart = () => {
+      goal.current = null;
+    };
+    controls.addEventListener('start', onStart);
+    return () => {
+      controls.removeEventListener('start', onStart);
+    };
+  }, [controls]);
+
+  // Keep OrbitControls mouse & touch bindings synced with active interaction mode (Hand Pan vs 360° Orbit)
+  useEffect(() => {
+    if (!controls) return;
+    if (navMode === 'hand') {
+      controls.mouseButtons.LEFT = MOUSE.PAN;
+      controls.mouseButtons.RIGHT = MOUSE.ROTATE;
+      controls.touches.ONE = TOUCH.PAN;
+    } else {
+      controls.mouseButtons.LEFT = MOUSE.ROTATE;
+      controls.mouseButtons.RIGHT = MOUSE.PAN;
+      controls.touches.ONE = TOUCH.ROTATE;
+    }
+    controls.mouseButtons.MIDDLE = MOUSE.DOLLY;
+    controls.touches.TWO = TOUCH.DOLLY_PAN;
+  }, [controls, navMode]);
+
+  const explicitFitKey = `${fitNonce}:${resetNonce}`;
   const fitKey = `${Math.round(layout.radius)}:${layout.center.map((n) => Math.round(n)).join(',')}:${aspect.toFixed(1)}:${fitNonce}:${resetNonce}:${conversationEpoch}`;
   const focusKey = `${focusTarget?.join(',') ?? ''}:${focusNonce}`;
 
+  // Initial framing on mount + explicit Fit / Reset triggers centered on the Human AI Office
   useEffect(() => {
-    const target = new Vector3(layout.center[0] - 0.35, layout.center[1] + 0.15, layout.center[2] - 0.25);
-    const distance = (layout.radius * 1.95 + 4.0) * Math.max(1, 1.32 / aspect);
+    const isInitial = !didInitialFit.current;
+    if (isInitial) {
+      if (!controls) return;
+      didInitialFit.current = true;
+    } else if (fitNonce === 0 && resetNonce === 0) {
+      return;
+    }
+
+    const target = new Vector3(...officeCenter);
+    const distance = (layout.radius * 2.15 + 6.0) * Math.max(1, 1.28 / Math.max(0.4, aspect));
+    const pos = target.clone().addScaledVector(VIEW_DIR, distance);
+    if (isInitial) {
+      camera.position.copy(pos);
+      controls!.target.copy(target);
+      controls!.update();
+      goal.current = null;
+      return;
+    }
     goal.current = {
       target,
-      pos: target.clone().addScaledVector(VIEW_DIR, distance),
+      pos,
       until: performance.now() + 900,
     };
-  }, [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [explicitFitKey, controls]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Re-center pivot on the office center when switching to 360° Orbit / Auto-Orbit (preserving view direction & zoom)
+  useEffect(() => {
+    if (centerNonce === 0) return;
+    const nextTarget = focusTarget
+      ? new Vector3(focusTarget[0], focusTarget[1] + 0.85, focusTarget[2])
+      : new Vector3(...officeCenter);
+    const currentTarget = controls ? controls.target.clone() : nextTarget.clone();
+    const offset = camera.position.clone().sub(currentTarget);
+    const dist = Math.max(bounds.minDistance, Math.min(bounds.maxDistance, offset.length() || layout.radius * 2.0));
+    if (offset.lengthSq() < 1e-4) {
+      offset.copy(VIEW_DIR);
+    } else {
+      offset.normalize();
+    }
+    goal.current = {
+      target: nextTarget,
+      pos: nextTarget.clone().addScaledVector(offset, dist),
+      until: performance.now() + 550,
+    };
+  }, [centerNonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Smooth Camera View preset transition (Iso, Top-Down, Front, Right, Back, Left) around office center (or focused target)
+  useEffect(() => {
+    if (viewNonce === 0) return;
+    const preset = CAMERA_VIEW_PRESETS.find((v) => v.id === cameraView) ?? CAMERA_VIEW_PRESETS[0];
+    const currentTarget = focusTarget
+      ? new Vector3(focusTarget[0], focusTarget[1] + 0.85, focusTarget[2])
+      : new Vector3(...officeCenter);
+    const basePos = goal.current?.pos ? goal.current.pos.clone() : camera.position.clone();
+    const prevTarget = goal.current?.target
+      ? goal.current.target.clone()
+      : controls
+        ? controls.target.clone()
+        : currentTarget.clone();
+    const preservedDistPos: [number, number, number] = [
+      currentTarget.x + (basePos.x - prevTarget.x),
+      currentTarget.y + (basePos.y - prevTarget.y),
+      currentTarget.z + (basePos.z - prevTarget.z),
+    ];
+    const nextPos = computeCameraViewPosition(
+      preservedDistPos,
+      [currentTarget.x, currentTarget.y, currentTarget.z],
+      preset.dir,
+      bounds,
+    );
+    goal.current = {
+      target: currentTarget,
+      pos: new Vector3(...nextPos),
+      until: performance.now() + 650,
+    };
+  }, [viewNonce, cameraView]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Smooth 360° azimuth step rotation (Q / E or toolbar ±90° spin) around office center (or focused target)
+  useEffect(() => {
+    if (rotateDelta.nonce === 0) return;
+    const currentTarget = focusTarget
+      ? new Vector3(focusTarget[0], focusTarget[1] + 0.85, focusTarget[2])
+      : new Vector3(...officeCenter);
+    const prevTarget = goal.current?.target
+      ? goal.current.target.clone()
+      : controls
+        ? controls.target.clone()
+        : currentTarget.clone();
+    const basePos = goal.current?.pos ? goal.current.pos.clone() : camera.position.clone();
+    const shiftedBase: [number, number, number] = [
+      currentTarget.x + (basePos.x - prevTarget.x),
+      currentTarget.y + (basePos.y - prevTarget.y),
+      currentTarget.z + (basePos.z - prevTarget.z),
+    ];
+    const nextPos = stepOrbitAzimuth(
+      shiftedBase,
+      [currentTarget.x, currentTarget.y, currentTarget.z],
+      rotateDelta.angle,
+    );
+    goal.current = {
+      target: currentTarget,
+      pos: new Vector3(...nextPos),
+      until: performance.now() + 450,
+    };
+  }, [rotateDelta]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!focusTarget) return;
@@ -72,9 +240,17 @@ function CameraRig({
 
   useEffect(() => {
     if (zoomDelta.nonce === 0) return;
-    const currentTarget = controls ? controls.target.clone() : new Vector3(...layout.center);
-    const offset = camera.position.clone().sub(currentTarget);
-    const dist = Math.max(7, Math.min(95, offset.length() * (zoomDelta.step > 0 ? 0.8 : 1.25)));
+    const currentTarget = goal.current?.target
+      ? goal.current.target.clone()
+      : controls
+        ? controls.target.clone()
+        : new Vector3(...layout.center);
+    const basePos = goal.current?.pos ? goal.current.pos.clone() : camera.position.clone();
+    const offset = basePos.sub(currentTarget);
+    const dist = Math.max(
+      bounds.minDistance,
+      Math.min(bounds.maxDistance, offset.length() * (zoomDelta.step > 0 ? 0.8 : 1.25)),
+    );
     offset.normalize().multiplyScalar(dist);
     goal.current = {
       target: currentTarget,
@@ -83,13 +259,32 @@ function CameraRig({
     };
   }, [zoomDelta]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useFrame(() => {
+  useFrame((_, rawDelta) => {
     const g = goal.current;
-    if (!g) return;
-    camera.position.lerp(g.pos, 0.12);
-    controls?.target.lerp(g.target, 0.12);
-    controls?.update();
-    if (performance.now() > g.until) goal.current = null;
+    if (g) {
+      const dt = Math.min(rawDelta, 0.05);
+      const blend = 1 - Math.exp(-8.5 * dt);
+      camera.position.lerp(g.pos, blend);
+      controls?.target.lerp(g.target, blend);
+      controls?.update();
+      if (performance.now() > g.until) goal.current = null;
+    }
+
+    // Enforce sensible campus pan bounds while preserving exact camera angle
+    if (controls) {
+      const clamped = clampPanTarget([controls.target.x, controls.target.y, controls.target.z], bounds);
+      if (
+        clamped[0] !== controls.target.x ||
+        clamped[1] !== controls.target.y ||
+        clamped[2] !== controls.target.z
+      ) {
+        const dx = clamped[0] - controls.target.x;
+        const dy = clamped[1] - controls.target.y;
+        const dz = clamped[2] - controls.target.z;
+        controls.target.set(clamped[0], clamped[1], clamped[2]);
+        camera.position.set(camera.position.x + dx, camera.position.y + dy, camera.position.z + dz);
+      }
+    }
   });
   return null;
 }
@@ -99,14 +294,26 @@ function Scene({
   fitNonce,
   resetNonce,
   focusNonce,
+  centerNonce,
   zoomDelta,
+  navMode,
+  cameraView,
+  viewNonce,
+  rotateDelta,
+  autoOrbit,
   isDark,
 }: {
   showLabels: boolean;
   fitNonce: number;
   resetNonce: number;
   focusNonce: number;
+  centerNonce: number;
   zoomDelta: { step: number; nonce: number };
+  navMode: NavInteractionMode;
+  cameraView: CameraViewId;
+  viewNonce: number;
+  rotateDelta: { angle: number; nonce: number };
+  autoOrbit: boolean;
   isDark: boolean;
 }) {
   const palette = isDark ? DARK_PALETTE : LIGHT_PALETTE;
@@ -165,8 +372,14 @@ function Scene({
     activeZones: new Set(),
   });
 
+  const bounds = useMemo(() => computeCampusPanBounds(layout), [layout]);
   const bgColor = isDark ? '#040B1A' : '#EDE6DB';
-  const fogArgs: [string, number, number] = isDark ? ['#040B1A', 48, 160] : ['#EDE6DB', 56, 148];
+  // Keep atmospheric fog far beyond campus edges so distant modules stay clear while panning
+  const fogArgs: [string, number, number] = [
+    bgColor,
+    Math.max(92, layout.radius * 3.2),
+    Math.max(280, layout.radius * 9.0),
+  ];
 
   return (
     <>
@@ -249,19 +462,45 @@ function Scene({
       <OrbitControls
         makeDefault
         enableDamping
-        dampingFactor={0.08}
-        minPolarAngle={0.28}
-        maxPolarAngle={1.32}
-        minDistance={7}
-        maxDistance={95}
+        dampingFactor={0.14}
+        enablePan
+        panSpeed={1.35}
+        screenSpacePanning={false}
+        enableRotate
+        rotateSpeed={1.0}
+        enableZoom
+        zoomSpeed={1.05}
+        autoRotate={autoOrbit}
+        autoRotateSpeed={1.25}
+        mouseButtons={
+          navMode === 'hand'
+            ? { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE }
+            : { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
+        }
+        touches={
+          navMode === 'hand'
+            ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_PAN }
+            : { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }
+        }
+        minAzimuthAngle={-Infinity}
+        maxAzimuthAngle={Infinity}
+        minPolarAngle={0.04}
+        maxPolarAngle={1.48}
+        minDistance={bounds.minDistance}
+        maxDistance={bounds.maxDistance}
       />
       <CameraRig
         layout={layout}
         fitNonce={fitNonce}
         resetNonce={resetNonce}
         focusNonce={focusNonce}
+        centerNonce={centerNonce}
         zoomDelta={zoomDelta}
         focusTarget={focusTarget}
+        navMode={navMode}
+        cameraView={cameraView}
+        viewNonce={viewNonce}
+        rotateDelta={rotateDelta}
       />
     </>
   );
@@ -274,6 +513,13 @@ function Hud({
   onZoomIn,
   onZoomOut,
   hasFocus,
+  navMode,
+  onSetNavMode,
+  cameraView,
+  onSelectCameraView,
+  onStepRotate,
+  autoOrbit,
+  onToggleAutoOrbit,
   showLabels,
   toggleLabels,
   isDark,
@@ -284,10 +530,32 @@ function Hud({
   onZoomIn: () => void;
   onZoomOut: () => void;
   hasFocus: boolean;
+  navMode: NavInteractionMode;
+  onSetNavMode: (mode: NavInteractionMode) => void;
+  cameraView: CameraViewId;
+  onSelectCameraView: (id: CameraViewId) => void;
+  onStepRotate: (angle: number) => void;
+  autoOrbit: boolean;
+  onToggleAutoOrbit: () => void;
   showLabels: boolean;
   toggleLabels: () => void;
   isDark: boolean;
 }) {
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) {
+        setViewMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [viewMenuOpen]);
+
+  const activePreset = CAMERA_VIEW_PRESETS.find((v) => v.id === cameraView) ?? CAMERA_VIEW_PRESETS[0];
   const working = useTelemetryStore((s) =>
     s.agentOrder.filter((id) => ['thinking', 'tool_execution', 'running'].includes(s.agents[id]?.state ?? '')).length,
   );
@@ -331,6 +599,145 @@ function Hud({
 
         {/* Camera & Simulation Controls */}
         <div className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
+          {/* Compact Hand Pan vs 360° Orbit Switch */}
+          <div
+            className={`flex items-center gap-0.5 p-0.5 ${pillSurface}`}
+            role="group"
+            aria-label="Mouse drag mode"
+          >
+            <button
+              type="button"
+              onClick={() => onSetNavMode('hand')}
+              aria-pressed={navMode === 'hand'}
+              title="Hand Drag — left-drag pans the office, right-drag rotates 360° (H)"
+              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition-colors ${
+                navMode === 'hand'
+                  ? isDark
+                    ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40'
+                    : 'bg-blue-600 text-white shadow-sm'
+                  : isDark
+                    ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-950'
+              }`}
+            >
+              <Hand className="h-3.5 w-3.5 shrink-0" />
+              <span>Hand</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetNavMode('orbit')}
+              aria-pressed={navMode === 'orbit'}
+              title="360° Orbit — left-drag rotates 360° around the office, right-drag pans (O)"
+              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition-colors ${
+                navMode === 'orbit'
+                  ? isDark
+                    ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40'
+                    : 'bg-blue-600 text-white shadow-sm'
+                  : isDark
+                    ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    : 'text-slate-600 hover:bg-stone-100 hover:text-slate-950'
+              }`}
+            >
+              <Orbit className="h-3.5 w-3.5 shrink-0" />
+              <span>360°</span>
+            </button>
+          </div>
+
+          {/* Camera View Preset Selector + 360° Spin Controls */}
+          <div ref={viewMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setViewMenuOpen((o) => !o)}
+              aria-expanded={viewMenuOpen}
+              title="Camera View presets & 360° rotation"
+              className={`${pillSurface} ${pillBtn} h-8`}
+            >
+              <Camera className={`h-3.5 w-3.5 shrink-0 ${isDark ? 'text-cyan-400' : 'text-blue-600'}`} />
+              <span className="whitespace-nowrap">{activePreset.shortLabel}</span>
+              <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${viewMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {viewMenuOpen && (
+              <div
+                className={`absolute right-0 top-full z-30 mt-1.5 w-48 rounded-xl border p-1.5 shadow-2xl ${
+                  isDark
+                    ? 'border-slate-700 bg-slate-950 text-slate-100'
+                    : 'border-slate-300 bg-white text-slate-900'
+                }`}
+              >
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Camera View
+                </div>
+                {CAMERA_VIEW_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectCameraView(preset.id);
+                      setViewMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[12px] font-medium transition-colors ${
+                      cameraView === preset.id
+                        ? isDark
+                          ? 'bg-cyan-500/20 text-cyan-200'
+                          : 'bg-blue-50 text-blue-700'
+                        : isDark
+                          ? 'text-slate-200 hover:bg-white/10'
+                          : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{preset.label}</span>
+                    {cameraView === preset.id && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+                  </button>
+                ))}
+                <div className={`my-1 h-px ${isDark ? 'bg-white/10' : 'bg-slate-200'}`} />
+                <div className="flex items-center gap-1 px-1 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onStepRotate(-Math.PI / 2)}
+                    title="Rotate 90° left (Q)"
+                    className={`flex flex-1 items-center justify-center gap-1 rounded-lg py-1 text-[11px] font-medium ${
+                      isDark ? 'bg-white/5 text-slate-200 hover:bg-white/10' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>-90°</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStepRotate(Math.PI / 2)}
+                    title="Rotate 90° right (E)"
+                    className={`flex flex-1 items-center justify-center gap-1 rounded-lg py-1 text-[11px] font-medium ${
+                      isDark ? 'bg-white/5 text-slate-200 hover:bg-white/10' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <RotateCw className="h-3 w-3" />
+                    <span>+90°</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleAutoOrbit}
+                  className={`mt-1 flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[12px] font-medium transition-colors ${
+                    autoOrbit
+                      ? isDark
+                        ? 'bg-cyan-500/20 text-cyan-200'
+                        : 'bg-blue-600 text-white'
+                      : isDark
+                        ? 'text-slate-200 hover:bg-white/10'
+                        : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Orbit className="h-3.5 w-3.5" />
+                    <span>360° Auto-Orbit</span>
+                  </span>
+                  <span className="text-[10px] font-semibold uppercase">{autoOrbit ? 'On' : 'Off'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className={`flex flex-wrap items-center gap-0.5 p-0.5 ${pillSurface}`}>
             <button
               type="button"
@@ -397,7 +804,7 @@ function Hud({
             type="button"
             className={`${pillSurface} ${pillBtn} h-8`}
             onClick={toggleLabels}
-            title={showLabels ? 'Show name tags only on hover or active tasks' : 'Always show every employee and workstation tag'}
+            title={showLabels ? 'Show employee tags only on hover or active tasks' : 'Always show all employee tags'}
           >
             {showLabels ? (
               <Eye className={`h-3.5 w-3.5 shrink-0 ${isDark ? 'text-cyan-400' : 'text-blue-600'}`} />
@@ -502,7 +909,13 @@ export function Office3D() {
   const [fitNonce, setFitNonce] = useState(0);
   const [resetNonce, setResetNonce] = useState(0);
   const [focusNonce, setFocusNonce] = useState(0);
+  const [centerNonce, setCenterNonce] = useState(0);
   const [zoomDelta, setZoomDelta] = useState<{ step: number; nonce: number }>({ step: 0, nonce: 0 });
+  const [navMode, setNavMode] = useState<NavInteractionMode>('hand');
+  const [cameraView, setCameraView] = useState<CameraViewId>('iso');
+  const [viewNonce, setViewNonce] = useState(0);
+  const [rotateDelta, setRotateDelta] = useState<{ angle: number; nonce: number }>({ angle: 0, nonce: 0 });
+  const [autoOrbit, setAutoOrbit] = useState(false);
 
   const empty = useTelemetryStore((s) => s.agentOrder.length === 0 && s.moduleOrder.length === 0);
   const selectedAgentId = useTelemetryStore((s) => s.selectedAgentId);
@@ -515,47 +928,183 @@ export function Office3D() {
     document.body.style.cursor = '';
   }, []);
 
+  // Keyboard shortcuts: H = Hand Pan, O = 360° Orbit (office-centered), Q/E = Rotate 45°, V = Cycle Camera View
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'h' || e.key === 'H') {
+        setNavMode('hand');
+      } else if (e.key === 'o' || e.key === 'O') {
+        setNavMode('orbit');
+        setCenterNonce((n) => n + 1);
+      } else if (e.key === 'q' || e.key === 'Q') {
+        setAutoOrbit(false);
+        setRotateDelta((r) => ({ angle: -Math.PI / 4, nonce: r.nonce + 1 }));
+      } else if (e.key === 'e' || e.key === 'E') {
+        setAutoOrbit(false);
+        setRotateDelta((r) => ({ angle: Math.PI / 4, nonce: r.nonce + 1 }));
+      } else if (e.key === 'v' || e.key === 'V') {
+        setAutoOrbit(false);
+        setCameraView((curr) => {
+          const idx = CAMERA_VIEW_PRESETS.findIndex((p) => p.id === curr);
+          return CAMERA_VIEW_PRESETS[(idx + 1) % CAMERA_VIEW_PRESETS.length].id;
+        });
+        setViewNonce((n) => n + 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Native hardware-composited hand cursor state + pointer capture for dragging outside canvas bounds
+  const canvasHostRef = useRef<HTMLDivElement>(null);
+  const isDraggingRef = useRef(false);
+  const hasCapturedRef = useRef(false);
+  const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const captureElRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const host = canvasHostRef.current;
+    if (!host) return;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || e.button !== 0) return;
+      isDraggingRef.current = true;
+      hasCapturedRef.current = false;
+      activePointerIdRef.current = e.pointerId;
+      dragOriginRef.current = { x: e.clientX, y: e.clientY };
+      captureElRef.current = (e.target as HTMLElement | null) ?? host;
+      host.classList.add('office-hand-grabbing');
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!isDraggingRef.current || hasCapturedRef.current || !dragOriginRef.current) return;
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+      if (Math.hypot(e.clientX - dragOriginRef.current.x, e.clientY - dragOriginRef.current.y) > 3) {
+        hasCapturedRef.current = true;
+        try {
+          captureElRef.current?.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore if element cannot capture pointer */
+        }
+      }
+    };
+
+    const endDrag = (e: PointerEvent) => {
+      if (!isDraggingRef.current) return;
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+      const targetEl = captureElRef.current ?? host;
+      const wasCaptured = hasCapturedRef.current;
+      isDraggingRef.current = false;
+      hasCapturedRef.current = false;
+      dragOriginRef.current = null;
+      activePointerIdRef.current = null;
+      captureElRef.current = null;
+      host.classList.remove('office-hand-grabbing');
+
+      if (wasCaptured) {
+        try {
+          if (targetEl.hasPointerCapture?.(e.pointerId)) {
+            targetEl.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+
+    const onBlur = () => {
+      isDraggingRef.current = false;
+      hasCapturedRef.current = false;
+      dragOriginRef.current = null;
+      activePointerIdRef.current = null;
+      captureElRef.current = null;
+      host.classList.remove('office-hand-grabbing');
+    };
+
+    host.addEventListener('pointerdown', onPointerDown);
+    host.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      host.removeEventListener('pointerdown', onPointerDown);
+      host.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+      window.removeEventListener('blur', onBlur);
+      host.classList.remove('office-hand-grabbing');
+    };
+  }, []);
+
   const studioBackdrop = isDark
     ? 'radial-gradient(ellipse at 50% 35%, #071536 0%, #040B1D 60%, #020614 100%)'
     : 'radial-gradient(ellipse at 50% 40%, #FAF7F2 0%, #EFE8DD 55%, #E2D7C5 100%)';
 
   return (
-    <div className="relative h-full w-full overflow-hidden transition-colors duration-500" style={{ background: studioBackdrop }}>
-      <Canvas
-        shadows
-        dpr={[1, 2]}
-        camera={{ fov: 26, position: [28, 22, 28], near: 0.2, far: 350 }}
-        gl={{
-          antialias: true,
-          alpha: true,
-          powerPreference: 'high-performance',
-          toneMapping: ACESFilmicToneMapping,
-          toneMappingExposure: isDark ? 1.04 : 1.08,
-        }}
-        onPointerMissed={() => {
-          const s = useTelemetryStore.getState();
-          if (s.selectionOrigin === 'office') {
-            selectAgent(null);
-            selectModule(null);
-          }
-        }}
+    <div
+      className="relative h-full w-full overflow-hidden select-none transition-colors duration-500"
+      style={{ background: studioBackdrop }}
+      onDragStart={(e) => e.preventDefault()}
+    >
+      <div
+        ref={canvasHostRef}
+        className={`${navMode === 'hand' ? 'office-hand-cursor' : 'cursor-grab active:cursor-grabbing'} relative h-full w-full touch-none select-none`}
       >
-        <Suspense fallback={null}>
-          <Scene
-            showLabels={showLabels}
-            fitNonce={fitNonce}
-            resetNonce={resetNonce}
-            focusNonce={focusNonce}
-            zoomDelta={zoomDelta}
-            isDark={isDark}
-          />
-        </Suspense>
-      </Canvas>
+        <Canvas
+          shadows
+          dpr={[1, 2]}
+          camera={{ fov: 26, position: [28, 22, 28], near: 0.2, far: 450 }}
+          gl={{
+            antialias: true,
+            alpha: true,
+            powerPreference: 'high-performance',
+            toneMapping: ACESFilmicToneMapping,
+            toneMappingExposure: isDark ? 1.04 : 1.08,
+          }}
+          onPointerMissed={() => {
+            const s = useTelemetryStore.getState();
+            if (s.selectionOrigin === 'office') {
+              selectAgent(null);
+              selectModule(null);
+            }
+          }}
+        >
+          <Suspense fallback={null}>
+            <Scene
+              showLabels={showLabels}
+              fitNonce={fitNonce}
+              resetNonce={resetNonce}
+              focusNonce={focusNonce}
+              centerNonce={centerNonce}
+              zoomDelta={zoomDelta}
+              navMode={navMode}
+              cameraView={cameraView}
+              viewNonce={viewNonce}
+              rotateDelta={rotateDelta}
+              autoOrbit={autoOrbit}
+              isDark={isDark}
+            />
+          </Suspense>
+        </Canvas>
+      </div>
       <Hud
-        onFit={() => setFitNonce((n) => n + 1)}
+        onFit={() => {
+          setAutoOrbit(false);
+          setCameraView('iso');
+          setFitNonce((n) => n + 1);
+        }}
         onReset={() => {
           selectAgent(null);
           selectModule(null);
+          setAutoOrbit(false);
+          setCameraView('iso');
           setResetNonce((n) => n + 1);
         }}
         onFocus={() => {
@@ -564,6 +1113,30 @@ export function Office3D() {
         onZoomIn={() => setZoomDelta((z) => ({ step: 1, nonce: z.nonce + 1 }))}
         onZoomOut={() => setZoomDelta((z) => ({ step: -1, nonce: z.nonce + 1 }))}
         hasFocus={hasFocus}
+        navMode={navMode}
+        onSetNavMode={(mode) => {
+          setNavMode(mode);
+          if (mode === 'orbit') {
+            setCenterNonce((n) => n + 1);
+          }
+        }}
+        cameraView={cameraView}
+        onSelectCameraView={(id) => {
+          setAutoOrbit(false);
+          setCameraView(id);
+          setViewNonce((n) => n + 1);
+        }}
+        onStepRotate={(angle) => {
+          setAutoOrbit(false);
+          setRotateDelta((r) => ({ angle, nonce: r.nonce + 1 }));
+        }}
+        autoOrbit={autoOrbit}
+        onToggleAutoOrbit={() =>
+          setAutoOrbit((v) => {
+            if (!v) setCenterNonce((n) => n + 1);
+            return !v;
+          })
+        }
         showLabels={showLabels}
         toggleLabels={toggleLabels}
         isDark={isDark}
