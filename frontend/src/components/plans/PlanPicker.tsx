@@ -236,8 +236,8 @@ export const PlanPicker: React.FC<{
   if (embedded) return content;
 
   return (
-    <div className="h-screen w-full overflow-y-auto bg-studio-bg font-sans text-[var(--studio-text)]">
-      <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-10">{content}</div>
+    <div className="min-h-[100dvh] h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-studio-bg font-sans text-[var(--studio-text)]">
+      <div className="mx-auto w-full max-w-5xl space-y-5 sm:space-y-6 px-3 py-6 sm:px-4 sm:py-10">{content}</div>
     </div>
   );
 };

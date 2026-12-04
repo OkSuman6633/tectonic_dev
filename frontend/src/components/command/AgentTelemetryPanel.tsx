@@ -286,7 +286,7 @@ export function AgentTelemetryPanel({ host = 'graph' }: { host?: SelectionOrigin
           animate={{ x: 0, opacity: 1 }}
           exit={{ x: '100%', opacity: 0.6 }}
           transition={{ type: 'spring', stiffness: 320, damping: 34 }}
-          className="absolute right-0 top-0 bottom-0 z-20 flex w-[min(480px,92%)] flex-col border-l border-studio-border bg-[var(--popover-bg)] shadow-2xl backdrop-blur-2xl backdrop-saturate-150"
+          className="absolute right-0 top-0 bottom-0 z-20 flex w-full sm:w-[min(480px,92%)] flex-col border-l border-studio-border bg-[var(--popover-bg)] shadow-2xl backdrop-blur-2xl backdrop-saturate-150"
         >
           <header className="border-b border-studio-border px-3 py-2.5">
             <div className="flex items-center gap-2">

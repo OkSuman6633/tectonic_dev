@@ -61,12 +61,12 @@ export const LoginScreen: React.FC = () => {
     'h-10 w-full rounded-lg border border-white/10 bg-studio-surface/90 px-3 text-sm leading-none text-slate-100 placeholder-slate-500 focus:border-sky-500/50 focus:outline-none transition-colors';
 
   return (
-    <div className="relative h-screen w-full overflow-y-auto bg-studio-bg font-sans text-[var(--studio-text)]">
-      <ThemeToggle className="absolute right-4 top-4" />
-      <div className="flex min-h-full items-center justify-center px-4 py-10">
+    <div className="relative min-h-[100dvh] h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-studio-bg font-sans text-[var(--studio-text)]">
+      <ThemeToggle className="absolute right-3 top-3 sm:right-4 sm:top-4 z-10" />
+      <div className="flex min-h-full items-center justify-center px-3 py-12 sm:px-4 sm:py-10">
         <form
           onSubmit={submit}
-          className="w-full max-w-sm rounded-2xl border border-white/10 bg-studio-card/90 p-6 shadow-2xl backdrop-blur-xl"
+          className="w-full max-w-sm rounded-2xl border border-white/10 bg-studio-card/90 p-5 sm:p-6 shadow-2xl backdrop-blur-xl"
         >
           <div className="mb-6 flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-gradient-to-br from-sky-300 via-sky-400 to-indigo-500 shadow-md">

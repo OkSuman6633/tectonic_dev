@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'framer-motion';
 import { WINDOWS } from './windows';
 import { ALL_WINDOWS, useWorkspaceStore, type WindowId } from './useWorkspaceStore';
@@ -21,26 +21,38 @@ const TILES: Record<WindowId, string> = {
   images: 'linear-gradient(160deg, #F5D0FE 0%, #D946EF 50%, #A21CAF 100%)',
 };
 
-const BASE = 44;
-const MAX = 66;
 const RANGE = 130;
 
-function DockIcon({ id, mouseX }: { id: WindowId; mouseX: MotionValue<number> }) {
+function DockIcon({
+  id,
+  mouseX,
+  baseSize,
+  maxSize,
+  magnify,
+}: {
+  id: WindowId;
+  mouseX: MotionValue<number>;
+  baseSize: number;
+  maxSize: number;
+  magnify: boolean;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   const def = WINDOWS[id];
   const Icon = def.icon;
   const [hover, setHover] = useState(false);
   const minimized = useWorkspaceStore((s) => s.minimized.includes(id));
   const closed = useWorkspaceStore((s) => s.closed.includes(id));
+  const focused = useWorkspaceStore((s) => s.focused === id);
   const solo = useWorkspaceStore((s) => s.maximized === id);
-  const { spotlight, exitMaximize } = useWorkspaceStore.getState();
+  const { spotlight, exitMaximize, reveal } = useWorkspaceStore.getState();
 
-  // Distance from the cursor to this icon's centre drives its size (macOS magnification).
+  // Distance from the cursor to this icon's centre drives its size (macOS magnification on desktop).
   const distance = useTransform(mouseX, (x) => {
+    if (!magnify) return Infinity;
     const r = ref.current?.getBoundingClientRect();
     return r ? x - (r.left + r.width / 2) : Infinity;
   });
-  const sizeTarget = useTransform(distance, [-RANGE, 0, RANGE], [BASE, MAX, BASE], { clamp: true });
+  const sizeTarget = useTransform(distance, [-RANGE, 0, RANGE], [baseSize, maxSize, baseSize], { clamp: true });
   const size = useSpring(sizeTarget, { mass: 0.1, stiffness: 170, damping: 14 });
   const glyph = useTransform(size, (s) => s * 0.46);
 
@@ -48,15 +60,15 @@ function DockIcon({ id, mouseX }: { id: WindowId; mouseX: MotionValue<number> })
   const label = solo ? `${def.title} · click to go back to all windows` : def.title;
 
   return (
-    <div className="relative flex flex-col items-center">
+    <div className="relative flex shrink-0 flex-col items-center">
       <AnimatePresence>
-        {hover && (
+        {magnify && hover && (
           <motion.span
             initial={{ opacity: 0, y: 4, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.96 }}
             transition={{ duration: 0.12 }}
-            className="glass pointer-events-none absolute -top-9 inline-flex h-6 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text)]"
+            className="glass pointer-events-none absolute -top-9 hidden md:inline-flex h-6 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text)]"
           >
             {label}
           </motion.span>
@@ -65,17 +77,26 @@ function DockIcon({ id, mouseX }: { id: WindowId; mouseX: MotionValue<number> })
       <motion.button
         ref={ref}
         type="button"
-        style={{ width: size, height: size, background: TILES[id] }}
+        style={magnify ? { width: size, height: size, background: TILES[id] } : { width: baseSize, height: baseSize, background: TILES[id] }}
         whileTap={{ scale: 0.88 }}
-        onHoverStart={() => setHover(true)}
+        onHoverStart={() => magnify && setHover(true)}
         onHoverEnd={() => setHover(false)}
-        onClick={() => (solo ? exitMaximize() : spotlight(id))}
-        aria-label={solo ? `Back to all windows from ${def.title}` : `Open ${def.title} full size`}
-        aria-pressed={solo}
-        title=""
-        className={`relative flex items-center justify-center rounded-[24%] shadow-[0_6px_14px_-6px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.35)] ${minimized ? 'opacity-80' : ''} ${solo ? 'ring-2 ring-sky-300/80 ring-offset-2 ring-offset-transparent' : ''}`}
+        onClick={() => {
+          if (!magnify) {
+            reveal(id);
+          } else {
+            solo ? exitMaximize() : spotlight(id);
+          }
+        }}
+        aria-label={!magnify ? `Switch to ${def.title}` : solo ? `Back to all windows from ${def.title}` : `Open ${def.title} full size`}
+        aria-pressed={magnify ? solo : focused}
+        title={def.title}
+        className={`relative flex items-center justify-center rounded-[24%] shadow-[0_6px_14px_-6px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.35)] ${minimized ? 'opacity-80' : ''} ${(magnify ? solo : focused && running) ? 'ring-2 ring-sky-300/80 ring-offset-1 ring-offset-transparent' : ''}`}
       >
-        <motion.span style={{ width: glyph, height: glyph }} className="flex items-center justify-center">
+        <motion.span
+          style={magnify ? { width: glyph, height: glyph } : { width: baseSize * 0.46, height: baseSize * 0.46 }}
+          className="flex items-center justify-center"
+        >
           <Icon className="h-full w-full text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]" strokeWidth={2} style={id === 'sandbox' ? { color: '#4ADE80' } : undefined} />
         </motion.span>
         {def.DockBadge && (
@@ -91,19 +112,36 @@ function DockIcon({ id, mouseX }: { id: WindowId; mouseX: MotionValue<number> })
 }
 
 /** macOS-style floating dock: every window has an icon; open/minimized windows show a dot. */
+import { getDockGeometry } from './mobileWorkspaceLayout';
+
+function useViewportWidth(): number {
+  const [w, setW] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+  useEffect(() => {
+    const onResize = () => setW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return w;
+}
+
 export function Dock({ onSelectAgent: _onSelectAgent }: { onSelectAgent?: (id: string) => void }) {
   const mouseX = useMotionValue(Infinity);
+  const viewportWidth = useViewportWidth();
+  const { isMobile, baseSize, maxSize, magnify } = getDockGeometry(viewportWidth);
 
   return (
-    <footer className="pointer-events-none fixed bottom-2 left-1/2 z-30 -translate-x-1/2">
+    <footer className="pointer-events-none fixed bottom-1.5 sm:bottom-2 inset-x-2 z-30 flex justify-center">
       <motion.nav
-        onMouseMove={(e) => mouseX.set(e.clientX)}
+        onMouseMove={(e) => { if (magnify) mouseX.set(e.clientX); }}
         onMouseLeave={() => mouseX.set(Infinity)}
         aria-label="Dock"
-        className="dock-shelf pointer-events-auto flex h-[62px] items-end gap-2.5 rounded-[20px] px-2.5 pb-1"
+        style={{ height: isMobile ? 54 : 62 }}
+        className={`dock-shelf pointer-events-auto flex max-w-full items-end overflow-x-auto no-scrollbar rounded-[18px] sm:rounded-[20px] pb-1 ${
+          isMobile ? 'gap-1.5 px-2' : 'gap-2.5 px-2.5'
+        }`}
       >
         {ALL_WINDOWS.map((id) => (
-          <DockIcon key={id} id={id} mouseX={mouseX} />
+          <DockIcon key={id} id={id} mouseX={mouseX} baseSize={baseSize} maxSize={maxSize} magnify={magnify} />
         ))}
       </motion.nav>
     </footer>

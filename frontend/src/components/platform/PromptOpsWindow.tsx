@@ -172,8 +172,8 @@ export function PromptOpsWindow() {
 
   return (
     <BackendGate error={prompts.error} loading={prompts.loading && !prompts.data}>
-      <div className="flex h-full min-h-0">
-        <aside className="flex w-56 shrink-0 flex-col border-r border-studio-border">
+      <div className="flex h-full min-h-0 flex-col md:flex-row">
+        <aside className="flex max-h-44 md:max-h-none w-full md:w-56 shrink-0 flex-col border-b md:border-b-0 md:border-r border-studio-border">
           <div className="p-2">
             <form className="flex items-center gap-2" onSubmit={(e) => {
               e.preventDefault();

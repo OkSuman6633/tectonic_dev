@@ -5,6 +5,7 @@ import { LayoutDashboard } from 'lucide-react';
 import { WindowFrame } from './WindowFrame';
 import { WINDOWS } from './windows';
 import { ALL_WINDOWS, GRID_COLS, GRID_ROWS, useWorkspaceStore } from './useWorkspaceStore';
+import { isMobileViewport, resolveMobileActiveWindow } from './mobileWorkspaceLayout';
 
 const MARGIN: [number, number] = [12, 12];
 const PADDING: [number, number] = [14, 12];
@@ -32,11 +33,17 @@ export function Workspace({ onSelectAgent }: { onSelectAgent: (id: string) => vo
   const minimized = useWorkspaceStore((s) => s.minimized);
   const closed = useWorkspaceStore((s) => s.closed);
   const maximized = useWorkspaceStore((s) => s.maximized);
+  const focused = useWorkspaceStore((s) => s.focused);
   const viewNonce = useWorkspaceStore((s) => s.viewNonce);
-  const { commitLayout, exitMaximize, applyPreset } = useWorkspaceStore.getState();
+  const { commitLayout, exitMaximize, applyPreset, focus } = useWorkspaceStore.getState();
   const [interacting, setInteracting] = useState(false);
 
   const open = useMemo(() => ALL_WINDOWS.filter((id) => !minimized.includes(id) && !closed.includes(id)), [minimized, closed]);
+  const mobile = isMobileViewport(width);
+  const mobileActiveId = useMemo(
+    () => (mobile ? resolveMobileActiveWindow(open, maximized ?? focused) : null),
+    [mobile, open, maximized, focused],
+  );
   const layout: Layout[] = useMemo(
     () => open.map((id) => ({ i: id, ...layouts[id], minW: WINDOWS[id].minW, minH: WINDOWS[id].minH })),
     [open, layouts],
@@ -54,9 +61,9 @@ export function Workspace({ onSelectAgent }: { onSelectAgent: (id: string) => vo
   }, [maximized, exitMaximize]);
 
   return (
-    <div ref={containerRef} className={`relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-[74px] ${interacting ? 'select-none' : ''}`}>
+    <div ref={containerRef} className={`relative min-h-0 flex-1 ${mobile ? 'flex flex-col overflow-hidden pb-[66px]' : 'overflow-y-auto overflow-x-hidden pb-[74px]'} ${interacting ? 'select-none' : ''}`}>
       <AnimatePresence>
-        {maximized && (
+        {!mobile && maximized && (
           <motion.div
             key="max-backdrop"
             initial={{ opacity: 0 }}
@@ -69,7 +76,51 @@ export function Workspace({ onSelectAgent }: { onSelectAgent: (id: string) => vo
         )}
       </AnimatePresence>
 
-      {width > 0 && open.length > 0 && (
+      {mobile && open.length > 0 && (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 px-2 pt-2">
+          {/* Mobile Window Switcher */}
+          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="tablist" aria-label="Open windows">
+            {open.map((id) => {
+              const def = WINDOWS[id];
+              const Icon = def.icon;
+              const active = id === mobileActiveId;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => focus(id)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[12px] font-medium transition-colors ${
+                    active
+                      ? 'border-sky-400/50 bg-sky-400/15 text-[var(--studio-text)] shadow-sm'
+                      : 'border-studio-border bg-white/[0.04] text-[var(--studio-text-muted)] hover:bg-white/[0.08] hover:text-[var(--studio-text)]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: def.accent }} />
+                  <span className="whitespace-nowrap">{def.title}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Window Fill Viewport */}
+          {open.map((id) => {
+            const def = WINDOWS[id];
+            const Status = def.Status;
+            const active = id === mobileActiveId;
+            return (
+              <div key={id} className={active ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+                <WindowFrame id={id} title={def.title} icon={def.icon} accent={def.accent} status={Status ? <Status /> : undefined}>
+                  <Fragment key={viewNonce}>{def.render({ onSelectAgent })}</Fragment>
+                </WindowFrame>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {!mobile && width > 0 && open.length > 0 && (
         <GridLayout
           className="workspace-grid"
           width={width}
@@ -109,7 +160,7 @@ export function Workspace({ onSelectAgent }: { onSelectAgent: (id: string) => vo
       )}
 
       {width > 0 && open.length === 0 && (
-        <div className="flex h-full items-center justify-center">
+        <div className="flex h-full items-center justify-center px-4">
           <div className="text-center">
             <LayoutDashboard className="mx-auto mb-2 h-6 w-6 text-[var(--studio-text-muted)]" />
             <p className="text-sm text-[var(--studio-text-secondary)]">No open windows. Pick one from the Dock.</p>
