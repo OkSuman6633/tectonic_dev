@@ -1,10 +1,10 @@
-"""Subscription billing & card checkout engine (Demo Simulator + PCI-SAQ-A Live Gateway adapter).
+"""Subscription billing & multi-method checkout engine (Demo Simulator + Razorpay / PCI-SAQ-A Live Gateway).
 
 Security invariant:
   Raw card numbers (PAN) and CVV/CVC values MUST NEVER reach or be stored by Tectonic's backend.
-  Both Demo mode (browser-masked token/preset) and Live mode (PSP Hosted Elements / Checkout)
-  transmit only masked metadata (``brand``, ``last4``, ``exp_month``, ``exp_year``) and an
-  opaque token/session reference.
+  Both Demo mode (browser-masked token/preset) and Live mode (Razorpay Standard Checkout / PSP Hosted
+  Elements) transmit only masked metadata (``brand``, ``last4``, masked VPA, bank/wallet code) and an
+  opaque token/order/payment reference.
 """
 
 from __future__ import annotations
@@ -19,55 +19,200 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
+
 from . import entitlements
 from .db import BillingRepository
 
-# Server-authoritative plan pricing (USD cents). Never trust client-supplied prices.
-PLAN_PRICING: dict[str, dict[str, Any]] = {
-    "starter": {
-        "plan_id": "starter",
-        "currency": "INR",
-        "trial_days": 7,
-        "verification_fee_cents": 100,  # Rs 1 (100 paise) refundable card verification mandate
-        "monthly_cents": 100,
-        "annual_cents": 100,
-        "monthly_display": "₹0 / 7 days",
-        "annual_display": "₹0 / 7 days",
-        "verification_display": "₹1 verification",
-        "billing_supported": True,
-        "contact_sales": False,
+RAZORPAY_API_BASE = "https://api.razorpay.com/v1"
+
+PAYMENT_METHODS: list[dict[str, Any]] = [
+    {
+        "id": "all",
+        "label": "All Razorpay Methods",
+        "short_label": "All Methods",
+        "description": "Cards, UPI / QR, Netbanking, Wallets, EMI & Pay Later inside Razorpay Checkout",
+        "supports_demo": False,
+        "supports_live": True,
+        "currencies": ["INR", "USD"],
     },
-    "pro": {
-        "plan_id": "pro",
-        "currency": "USD",
-        "monthly_cents": 2900,
-        "annual_cents": 27600,  # $23/mo billed annually
-        "monthly_display": "$29/mo",
-        "annual_display": "$23/mo",
-        "billing_supported": True,
-        "contact_sales": False,
+    {
+        "id": "card",
+        "label": "Credit / Debit Card",
+        "short_label": "Cards",
+        "description": "Visa, Mastercard, RuPay, Amex & Diners",
+        "supports_demo": True,
+        "supports_live": True,
+        "currencies": ["INR", "USD"],
     },
-    "business": {
-        "plan_id": "business",
-        "currency": "USD",
-        "monthly_cents": 9900,
-        "annual_cents": 94800,  # $79/mo billed annually
-        "monthly_display": "$99/mo",
-        "annual_display": "$79/mo",
-        "billing_supported": True,
-        "contact_sales": False,
+    {
+        "id": "upi",
+        "label": "UPI / QR Code",
+        "short_label": "UPI",
+        "description": "GPay, PhonePe, Paytm, BHIM & any UPI ID",
+        "supports_demo": True,
+        "supports_live": True,
+        "currencies": ["INR"],
     },
-    "enterprise": {
-        "plan_id": "enterprise",
-        "currency": "USD",
-        "monthly_cents": 0,
-        "annual_cents": 0,
-        "monthly_display": "Custom",
-        "annual_display": "Custom",
-        "billing_supported": False,
-        "contact_sales": True,
+    {
+        "id": "netbanking",
+        "label": "Netbanking",
+        "short_label": "Netbanking",
+        "description": "HDFC, ICICI, SBI, Axis, Kotak & 50+ banks",
+        "supports_demo": True,
+        "supports_live": True,
+        "currencies": ["INR"],
     },
-}
+    {
+        "id": "wallet",
+        "label": "Wallets",
+        "short_label": "Wallets",
+        "description": "Paytm, PhonePe, Amazon Pay, Mobikwik & Freecharge",
+        "supports_demo": True,
+        "supports_live": True,
+        "currencies": ["INR"],
+    },
+    {
+        "id": "emi",
+        "label": "EMI (Card & Cardless)",
+        "short_label": "EMI",
+        "description": "3, 6, 9 or 12 monthly installments",
+        "supports_demo": True,
+        "supports_live": True,
+        "currencies": ["INR"],
+    },
+    {
+        "id": "paylater",
+        "label": "Pay Later",
+        "short_label": "Pay Later",
+        "description": "Simpl, LazyPay, ICICI PayLater & HDFC FlexiPay",
+        "supports_demo": True,
+        "supports_live": True,
+        "currencies": ["INR"],
+    },
+]
+
+PAYMENT_METHOD_IDS = frozenset(m["id"] for m in PAYMENT_METHODS)
+INR_ONLY_METHODS = frozenset({"upi", "netbanking", "wallet", "emi", "paylater"})
+
+NETBANKING_BANKS: list[dict[str, str]] = [
+    {"code": "HDFC", "name": "HDFC Bank"},
+    {"code": "ICIC", "name": "ICICI Bank"},
+    {"code": "SBIN", "name": "State Bank of India"},
+    {"code": "UTIB", "name": "Axis Bank"},
+    {"code": "KKBK", "name": "Kotak Mahindra Bank"},
+    {"code": "YESB", "name": "Yes Bank"},
+]
+
+WALLET_PROVIDERS: list[dict[str, str]] = [
+    {"id": "paytm", "name": "Paytm"},
+    {"id": "phonepe", "name": "PhonePe"},
+    {"id": "amazonpay", "name": "Amazon Pay"},
+    {"id": "mobikwik", "name": "MobiKwik"},
+    {"id": "freecharge", "name": "Freecharge"},
+]
+
+PAYLATER_PROVIDERS: list[dict[str, str]] = [
+    {"id": "simpl", "name": "Simpl"},
+    {"id": "lazypay", "name": "LazyPay"},
+    {"id": "icic", "name": "ICICI PayLater"},
+    {"id": "hdfc", "name": "HDFC FlexiPay"},
+]
+
+EMI_TENURES: list[dict[str, Any]] = [
+    {"months": 3, "label": "3 months (No-Cost Demo)", "annual_rate_pct": 0.0},
+    {"months": 6, "label": "6 months (12% p.a.)", "annual_rate_pct": 12.0},
+    {"months": 9, "label": "9 months (14% p.a.)", "annual_rate_pct": 14.0},
+    {"months": 12, "label": "12 months (15% p.a.)", "annual_rate_pct": 15.0},
+]
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+        return val if val > 0 else default
+    except ValueError:
+        return default
+
+
+def get_plan_pricing() -> dict[str, dict[str, Any]]:
+    """Server-authoritative plan pricing in USD cents and INR paise."""
+    pro_inr_m = _env_int("TECTONIC_PRO_INR_MONTHLY_PAISE", 249900)
+    pro_inr_a = _env_int("TECTONIC_PRO_INR_ANNUAL_PAISE", 2399900)
+    biz_inr_m = _env_int("TECTONIC_BUSINESS_INR_MONTHLY_PAISE", 849900)
+    biz_inr_a = _env_int("TECTONIC_BUSINESS_INR_ANNUAL_PAISE", 8159900)
+    return {
+        "starter": {
+            "plan_id": "starter",
+            "currency": "INR",
+            "supported_currencies": ["INR"],
+            "trial_days": 7,
+            "verification_fee_cents": 100,  # Rs 1 (100 paise) refundable verification charge
+            "monthly_cents": 100,
+            "annual_cents": 100,
+            "inr_monthly_cents": 100,
+            "inr_annual_cents": 100,
+            "monthly_display": "₹0 / 7 days",
+            "annual_display": "₹0 / 7 days",
+            "inr_monthly_display": "₹0 / 7 days",
+            "inr_annual_display": "₹0 / 7 days",
+            "verification_display": "₹1 verification",
+            "billing_supported": True,
+            "contact_sales": False,
+        },
+        "pro": {
+            "plan_id": "pro",
+            "currency": "USD",
+            "supported_currencies": ["INR", "USD"],
+            "monthly_cents": 2900,
+            "annual_cents": 27600,  # $23/mo billed annually
+            "inr_monthly_cents": pro_inr_m,
+            "inr_annual_cents": pro_inr_a,
+            "monthly_display": "$29/mo",
+            "annual_display": "$23/mo",
+            "inr_monthly_display": f"₹{pro_inr_m // 100:,}/mo",
+            "inr_annual_display": f"₹{round(pro_inr_a / 1200):,}/mo",
+            "billing_supported": True,
+            "contact_sales": False,
+        },
+        "business": {
+            "plan_id": "business",
+            "currency": "USD",
+            "supported_currencies": ["INR", "USD"],
+            "monthly_cents": 9900,
+            "annual_cents": 94800,  # $79/mo billed annually
+            "inr_monthly_cents": biz_inr_m,
+            "inr_annual_cents": biz_inr_a,
+            "monthly_display": "$99/mo",
+            "annual_display": "$79/mo",
+            "inr_monthly_display": f"₹{biz_inr_m // 100:,}/mo",
+            "inr_annual_display": f"₹{round(biz_inr_a / 1200):,}/mo",
+            "billing_supported": True,
+            "contact_sales": False,
+        },
+        "enterprise": {
+            "plan_id": "enterprise",
+            "currency": "USD",
+            "supported_currencies": ["INR", "USD"],
+            "monthly_cents": 0,
+            "annual_cents": 0,
+            "inr_monthly_cents": 0,
+            "inr_annual_cents": 0,
+            "monthly_display": "Custom",
+            "annual_display": "Custom",
+            "inr_monthly_display": "Custom",
+            "inr_annual_display": "Custom",
+            "billing_supported": False,
+            "contact_sales": True,
+        },
+    }
+
+
+# Kept for backwards compatibility with callers/tests reading PLAN_PRICING directly.
+PLAN_PRICING: dict[str, dict[str, Any]] = get_plan_pricing()
 
 DEMO_CARD_PRESETS: list[dict[str, Any]] = [
     {
@@ -102,6 +247,30 @@ DEMO_CARD_PRESETS: list[dict[str, Any]] = [
     },
 ]
 
+DEMO_UPI_PRESETS: list[dict[str, str]] = [
+    {
+        "id": "upi_demo_success",
+        "vpa": "success@razorpay",
+        "label": "success@razorpay · Instant",
+        "outcome": "succeeded",
+        "description": "Simulates instant UPI intent / VPA approval.",
+    },
+    {
+        "id": "upi_demo_collect",
+        "vpa": "collect@razorpay",
+        "label": "collect@razorpay · App Approve",
+        "outcome": "requires_action",
+        "description": "Simulates a UPI collect prompt on your UPI app (OTP/Approve).",
+    },
+    {
+        "id": "upi_demo_fail",
+        "vpa": "fail@razorpay",
+        "label": "fail@razorpay · Decline",
+        "outcome": "declined",
+        "description": "Simulates a declined/timed-out UPI collect request.",
+    },
+]
+
 _FORBIDDEN_RAW_CARD_KEYS = frozenset({
     "card_number",
     "cardnumber",
@@ -111,8 +280,11 @@ _FORBIDDEN_RAW_CARD_KEYS = frozenset({
     "cvv2",
     "security_code",
     "securitycode",
+    "upi_pin",
+    "mpin",
 })
 _LONG_DIGIT_RUN = re.compile(r"\b(?:\d[ -]?){13,19}\b")
+_UPI_VPA_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$")
 
 
 class BillingError(Exception):
@@ -141,20 +313,48 @@ def allow_mode_switch() -> bool:
     return override not in ("0", "false", "no", "off")
 
 
+def razorpay_key_id() -> str:
+    return (os.getenv("RAZORPAY_KEY_ID") or "").strip()
+
+
+def razorpay_key_secret() -> str:
+    return (os.getenv("RAZORPAY_KEY_SECRET") or "").strip()
+
+
+def razorpay_plan_id(plan_id: str, billing_cycle: str) -> str:
+    key = f"RAZORPAY_PLAN_ID_{plan_id.strip().upper()}_{billing_cycle.strip().upper()}"
+    return (os.getenv(key) or "").strip()
+
+
 def psp_provider_name() -> str:
-    return (os.getenv("TECTONIC_PSP_PROVIDER") or "stripe").strip().lower() or "stripe"
+    explicit = (os.getenv("TECTONIC_PSP_PROVIDER") or "").strip().lower()
+    if explicit:
+        return explicit
+    if razorpay_key_id() or razorpay_key_secret():
+        return "razorpay"
+    if (os.getenv("STRIPE_SECRET_KEY") or os.getenv("TECTONIC_PSP_SECRET_KEY") or "").strip():
+        return "stripe"
+    return "razorpay"
 
 
 def psp_configured() -> bool:
+    provider = psp_provider_name()
+    if provider == "razorpay":
+        return bool(razorpay_key_id() and razorpay_key_secret())
     return bool((os.getenv("STRIPE_SECRET_KEY") or os.getenv("TECTONIC_PSP_SECRET_KEY") or "").strip())
 
 
 def webhook_secret() -> str:
-    return (os.getenv("STRIPE_WEBHOOK_SECRET") or os.getenv("TECTONIC_BILLING_WEBHOOK_SECRET") or "").strip()
+    return (
+        os.getenv("RAZORPAY_WEBHOOK_SECRET")
+        or os.getenv("TECTONIC_BILLING_WEBHOOK_SECRET")
+        or os.getenv("STRIPE_WEBHOOK_SECRET")
+        or ""
+    ).strip()
 
 
 def reject_raw_card_fields(payload: dict[str, Any]) -> None:
-    """Enforce PCI-SAQ-A zero-PAN invariant: reject raw card numbers or CVV on the API boundary."""
+    """Enforce PCI-SAQ-A zero-PAN invariant: reject raw card numbers, CVV, or UPI PIN on the API boundary."""
     for k, v in payload.items():
         if k.strip().lower() in _FORBIDDEN_RAW_CARD_KEYS:
             raise BillingError(
@@ -162,7 +362,11 @@ def reject_raw_card_fields(payload: dict[str, Any]) -> None:
                 f"Field '{k}' is forbidden by PCI-SAQ-A policy. Tokenize card inputs in the browser or PSP iframe first.",
                 400,
             )
-        if isinstance(v, str) and k not in ("psp_session_id", "card_token", "preset_id") and _LONG_DIGIT_RUN.search(v):
+        if (
+            isinstance(v, str)
+            and k not in ("psp_session_id", "card_token", "preset_id", "razorpay_payment_id", "razorpay_order_id", "razorpay_signature")
+            and _LONG_DIGIT_RUN.search(v)
+        ):
             raise BillingError(
                 "RAW_CARD_DATA_FORBIDDEN",
                 "Raw card numbers (PAN) must not be transmitted to the Tectonic API.",
@@ -171,10 +375,24 @@ def reject_raw_card_fields(payload: dict[str, Any]) -> None:
 
 
 def _invoice_number(mode: str) -> str:
-    prefix = "INV-DEMO" if mode == "demo" else "INV-LIVE"
+    prefix = "INV-DEMO" if mode == "demo" else "INV-RZP"
     stamp = time.strftime("%Y%m%d", time.gmtime())
     suffix = uuid.uuid4().hex[:6].upper()
     return f"{prefix}-{stamp}-{suffix}"
+
+
+def _mask_vpa(vpa: str) -> str:
+    clean = (vpa or "").strip()
+    if "@" not in clean:
+        return clean[:24] or "upi@bank"
+    user, domain = clean.split("@", 1)
+    if len(user) <= 2:
+        masked_user = user[0] + "*" * max(1, len(user) - 1)
+    elif len(user) <= 4:
+        masked_user = user[0] + "*" * (len(user) - 2) + user[-1]
+    else:
+        masked_user = user[:2] + "*" * (len(user) - 4) + user[-2:]
+    return f"{masked_user}@{domain}"
 
 
 def _audit_billing_event(event_type: str, user_id: str, details: dict[str, Any]) -> None:
@@ -195,15 +413,32 @@ def _audit_billing_event(event_type: str, user_id: str, details: dict[str, Any])
 
 
 def get_billing_config() -> dict[str, Any]:
+    provider = psp_provider_name()
+    rzp_id = razorpay_key_id()
+    pricing = get_plan_pricing()
     return {
         "default_mode": default_billing_mode(),
         "allow_mode_switch": allow_mode_switch(),
-        "psp_provider": psp_provider_name(),
+        "psp_provider": provider,
         "psp_configured": psp_configured(),
+        "razorpay_key_id": rzp_id if provider == "razorpay" else "",
+        "razorpay_mode": ("live" if rzp_id.startswith("rzp_live_") else "test") if rzp_id else "unconfigured",
+        "razorpay_subscriptions_configured": bool(
+            razorpay_plan_id("pro", "monthly")
+            or razorpay_plan_id("pro", "annual")
+            or razorpay_plan_id("business", "monthly")
+            or razorpay_plan_id("business", "annual")
+        ),
         "webhook_secret_configured": bool(webhook_secret()),
-        "pci_scope": "SAQ-A (Zero-PAN backend; masked last4/brand metadata only)",
+        "pci_scope": "SAQ-A (Zero-PAN backend; Razorpay Standard Checkout + masked metadata only)",
+        "payment_methods": PAYMENT_METHODS,
+        "netbanking_banks": NETBANKING_BANKS,
+        "wallet_providers": WALLET_PROVIDERS,
+        "paylater_providers": PAYLATER_PROVIDERS,
+        "emi_tenures": EMI_TENURES,
         "demo_cards": DEMO_CARD_PRESETS,
-        "plan_pricing": PLAN_PRICING,
+        "demo_upi_presets": DEMO_UPI_PRESETS,
+        "plan_pricing": pricing,
     }
 
 
@@ -214,26 +449,48 @@ def get_billing_history(user_id: str) -> dict[str, Any]:
     }
 
 
+def get_transaction_status(user_id: str, tx_id: str) -> dict[str, Any]:
+    tx = BillingRepository.get_transaction(tx_id, user_id=user_id)
+    if not tx:
+        raise BillingError("TRANSACTION_NOT_FOUND", "Billing transaction not found.", 404)
+    return {
+        "transaction": tx,
+        "plan_status": entitlements.plan_status(user_id),
+    }
+
+
 @dataclass(frozen=True)
 class CheckoutRequest:
     user_id: str
     plan_id: str
     billing_cycle: str
     mode: str
+    payment_method: str
+    requested_currency: str | None
     card_token: str
     card_brand: str
     card_last4: str
     exp_month: int
     exp_year: int
     cardholder_name: str
+    upi_vpa: str
+    bank_code: str
+    wallet_id: str
+    emi_months: int
+    paylater_id: str
+    demo_outcome: str
+    customer_email: str
+    customer_phone: str
+    auto_renew: bool
 
 
 def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
     reject_raw_card_fields(body)
+    pricing = get_plan_pricing()
 
     plan_id = str(body.get("plan_id") or "").strip().lower()
-    if plan_id not in PLAN_PRICING or not PLAN_PRICING[plan_id]["billing_supported"]:
-        raise BillingError("INVALID_PLAN", f"Plan '{plan_id}' does not support card checkout.", 400)
+    if plan_id not in pricing or not pricing[plan_id]["billing_supported"]:
+        raise BillingError("INVALID_PLAN", f"Plan '{plan_id}' does not support checkout.", 400)
 
     if plan_id == "starter":
         from .db import SubscriptionRepository
@@ -258,12 +515,28 @@ def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
     # In production (allow_mode_switch == False), the server never lets clients downgrade to demo mode.
     effective_mode = requested_mode if allow_mode_switch() else default_billing_mode()
 
+    payment_method = str(body.get("payment_method") or "card").strip().lower()
+    if payment_method not in PAYMENT_METHOD_IDS:
+        raise BillingError("INVALID_PAYMENT_METHOD", f"Unsupported payment method '{payment_method}'.", 400)
+    if effective_mode == "demo" and payment_method == "all":
+        payment_method = "card"
+
+    raw_currency = body.get("currency")
+    requested_currency: str | None = None
+    if raw_currency is not None and str(raw_currency).strip():
+        requested_currency = str(raw_currency).strip().upper()
+        if requested_currency not in ("INR", "USD"):
+            raise BillingError("INVALID_CURRENCY", "currency must be 'INR' or 'USD'.", 400)
+
     card_token = str(body.get("card_token") or body.get("preset_id") or "").strip()
     cardholder_name = str(body.get("cardholder_name") or "").strip()[:80]
     card_brand = str(body.get("card_brand") or "Visa").strip()[:24] or "Card"
     card_last4 = str(body.get("card_last4") or "4242").strip()
-    if not re.fullmatch(r"\d{4}", card_last4):
-        raise BillingError("INVALID_LAST4", "card_last4 must be exactly 4 digits.", 400)
+    if payment_method == "card" and effective_mode == "demo":
+        if not re.fullmatch(r"\d{4}", card_last4):
+            raise BillingError("INVALID_LAST4", "card_last4 must be exactly 4 digits.", 400)
+    elif not re.fullmatch(r"\d{4}", card_last4):
+        card_last4 = "0000"
 
     try:
         exp_month = int(body.get("exp_month") or 12)
@@ -275,45 +548,234 @@ def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
     if exp_year < 100:
         exp_year += 2000
 
+    upi_vpa = str(body.get("upi_vpa") or "").strip()[:80]
+    bank_code = str(body.get("bank_code") or "").strip().upper()[:16]
+    wallet_id = str(body.get("wallet_id") or "").strip().lower()[:32]
+    paylater_id = str(body.get("paylater_id") or "").strip().lower()[:32]
+    try:
+        emi_months = int(body.get("emi_months") or 6)
+    except (TypeError, ValueError) as exc:
+        raise BillingError("INVALID_EMI_TENURE", "emi_months must be an integer.", 400) from exc
+
+    demo_outcome = str(body.get("demo_outcome") or "succeeded").strip().lower()
+    if demo_outcome not in ("succeeded", "requires_action", "declined"):
+        demo_outcome = "succeeded"
+
+    customer_email = str(body.get("customer_email") or "").strip()[:120]
+    customer_phone = re.sub(r"[^+\d]", "", str(body.get("customer_phone") or "").strip())[:16]
+    auto_renew = bool(body.get("auto_renew", False))
+
     return CheckoutRequest(
         user_id=user_id,
         plan_id=plan_id,
         billing_cycle=cycle,
         mode=effective_mode,
+        payment_method=payment_method,
+        requested_currency=requested_currency,
         card_token=card_token,
         card_brand=card_brand,
         card_last4=card_last4,
         exp_month=exp_month,
         exp_year=exp_year,
         cardholder_name=cardholder_name,
+        upi_vpa=upi_vpa,
+        bank_code=bank_code,
+        wallet_id=wallet_id,
+        emi_months=emi_months,
+        paylater_id=paylater_id,
+        demo_outcome=demo_outcome,
+        customer_email=customer_email,
+        customer_phone=customer_phone,
+        auto_renew=auto_renew,
     )
 
 
-def process_checkout(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Execute Demo Card Checkout or create a Live PSP Checkout session."""
-    req = _parse_checkout(user_id, body)
-    pricing = PLAN_PRICING[req.plan_id]
-    currency = str(pricing.get("currency") or "USD")
+def _resolve_amount_and_currency(req: CheckoutRequest, pricing: dict[str, Any]) -> tuple[int, str, int]:
+    """Compute authoritative minor-unit amount, currency, and duration_days."""
     if req.plan_id == "starter":
-        amount_cents = int(pricing["verification_fee_cents"])
-        duration_days = int(pricing.get("trial_days") or 7)
+        return int(pricing["verification_fee_cents"]), "INR", int(pricing.get("trial_days") or 7)
+
+    duration_days = 365 if req.billing_cycle == "annual" else 30
+    currency = req.requested_currency
+    if not currency:
+        if req.payment_method in INR_ONLY_METHODS:
+            currency = "INR"
+        else:
+            currency = str(pricing.get("currency") or "USD").upper()
+
+    if req.payment_method in INR_ONLY_METHODS and currency != "INR":
+        raise BillingError(
+            "INR_REQUIRED_FOR_METHOD",
+            f"Payment method '{req.payment_method}' supports INR only. Switch currency to INR or choose Cards.",
+            400,
+        )
+
+    if currency == "INR":
+        amount = int(pricing["inr_annual_cents"] if req.billing_cycle == "annual" else pricing["inr_monthly_cents"])
     else:
-        amount_cents = int(pricing["annual_cents"] if req.billing_cycle == "annual" else pricing["monthly_cents"])
-        duration_days = 365 if req.billing_cycle == "annual" else 30
+        amount = int(pricing["annual_cents"] if req.billing_cycle == "annual" else pricing["monthly_cents"])
+    return amount, currency, duration_days
+
+
+def process_checkout(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Execute Demo multi-method checkout or create a Live Razorpay/PSP checkout session."""
+    req = _parse_checkout(user_id, body)
+    pricing = get_plan_pricing()[req.plan_id]
+    amount_cents, currency, duration_days = _resolve_amount_and_currency(req, pricing)
 
     if req.mode == "live":
         return _process_live_checkout(req, amount_cents, currency)
     return _process_demo_checkout(req, amount_cents, currency, duration_days)
 
 
+def _demo_method_descriptor(req: CheckoutRequest, amount_cents: int, currency: str) -> dict[str, Any]:
+    """Validate method-specific Demo inputs and resolve outcome + masked metadata."""
+    method = req.payment_method
+    if method == "card":
+        now_tm = time.gmtime()
+        is_card_expired = req.exp_year < now_tm.tm_year or (
+            req.exp_year == now_tm.tm_year and req.exp_month < now_tm.tm_mon
+        )
+        if req.card_token == "tok_demo_decline_0002" or req.card_last4 == "0002":
+            return {
+                "outcome": "declined",
+                "failure_code": "insufficient_funds",
+                "failure_message": f"Test card •••• {req.card_last4} declined: Insufficient funds (no charge made).",
+                "brand": req.card_brand,
+                "last4": req.card_last4,
+                "display_label": f"{req.card_brand} •••• {req.card_last4}",
+                "challenge_type": "3ds_otp",
+                "details": {"method": "card", "network": req.card_brand, "last4": req.card_last4},
+            }
+        if req.card_token == "tok_demo_expired_0069" or req.card_last4 == "0069" or is_card_expired:
+            return {
+                "outcome": "declined",
+                "failure_code": "expired_card",
+                "failure_message": f"Card •••• {req.card_last4} is expired. Try a future expiry date.",
+                "brand": req.card_brand,
+                "last4": req.card_last4,
+                "display_label": f"{req.card_brand} •••• {req.card_last4}",
+                "challenge_type": "3ds_otp",
+                "details": {"method": "card", "network": req.card_brand, "last4": req.card_last4},
+            }
+        outcome = "requires_action" if (req.card_token == "tok_demo_3ds_3155" or req.card_last4 == "3155") else "succeeded"
+        return {
+            "outcome": outcome,
+            "brand": req.card_brand,
+            "last4": req.card_last4,
+            "display_label": f"{req.card_brand} •••• {req.card_last4}",
+            "challenge_type": "3ds_otp",
+            "details": {"method": "card", "network": req.card_brand, "last4": req.card_last4},
+        }
+
+    if method == "upi":
+        vpa = req.upi_vpa or "success@razorpay"
+        if not _UPI_VPA_RE.match(vpa):
+            raise BillingError("INVALID_UPI_VPA", "Enter a valid UPI ID (e.g. name@okaxis or success@razorpay).", 400)
+        masked = _mask_vpa(vpa)
+        lower_vpa = vpa.lower()
+        outcome = req.demo_outcome
+        if lower_vpa.startswith("fail@"):
+            outcome = "declined"
+        elif lower_vpa.startswith(("collect@", "otp@")):
+            outcome = "requires_action"
+        elif lower_vpa.startswith("success@"):
+            outcome = "succeeded"
+        return {
+            "outcome": outcome,
+            "failure_code": "upi_declined",
+            "failure_message": f"UPI collect request to {masked} was declined or timed out.",
+            "brand": "UPI",
+            "last4": "0000",
+            "display_label": f"UPI · {masked}",
+            "challenge_type": "upi_collect",
+            "details": {"method": "upi", "vpa_masked": masked},
+        }
+
+    if method == "netbanking":
+        valid_banks = {b["code"]: b["name"] for b in NETBANKING_BANKS}
+        bank_code = req.bank_code or "HDFC"
+        if bank_code not in valid_banks:
+            raise BillingError("INVALID_BANK", f"Select a supported bank ({', '.join(sorted(valid_banks))}).", 400)
+        bank_name = valid_banks[bank_code]
+        return {
+            "outcome": req.demo_outcome,
+            "failure_code": "bank_auth_failed",
+            "failure_message": f"{bank_name} Netbanking authorization failed in Demo mode.",
+            "brand": f"Netbanking ({bank_code})",
+            "last4": "0000",
+            "display_label": f"Netbanking · {bank_name}",
+            "challenge_type": "netbanking_otp",
+            "details": {"method": "netbanking", "bank_code": bank_code, "bank_name": bank_name},
+        }
+
+    if method == "wallet":
+        valid_wallets = {w["id"]: w["name"] for w in WALLET_PROVIDERS}
+        wallet_id = req.wallet_id or "paytm"
+        if wallet_id not in valid_wallets:
+            raise BillingError("INVALID_WALLET", "Select a supported wallet provider.", 400)
+        wallet_name = valid_wallets[wallet_id]
+        return {
+            "outcome": req.demo_outcome,
+            "failure_code": "wallet_insufficient_balance",
+            "failure_message": f"{wallet_name} wallet balance insufficient or authorization declined.",
+            "brand": f"Wallet ({wallet_name})",
+            "last4": "0000",
+            "display_label": f"Wallet · {wallet_name}",
+            "challenge_type": "wallet_otp",
+            "details": {"method": "wallet", "wallet": wallet_id, "wallet_name": wallet_name},
+        }
+
+    if method == "emi":
+        tenure = next((t for t in EMI_TENURES if t["months"] == req.emi_months), None)
+        if not tenure:
+            raise BillingError("INVALID_EMI_TENURE", "Select a valid EMI tenure (3, 6, 9, or 12 months).", 400)
+        rate = float(tenure["annual_rate_pct"]) / 100.0
+        total_with_interest = round(amount_cents * (1.0 + rate * (req.emi_months / 12.0)))
+        per_month = round(total_with_interest / req.emi_months)
+        return {
+            "outcome": req.demo_outcome,
+            "failure_code": "emi_ineligible",
+            "failure_message": f"{req.emi_months}-month EMI plan was declined by issuer in Demo mode.",
+            "brand": f"EMI ({req.emi_months}m)",
+            "last4": req.card_last4 if re.fullmatch(r"\d{4}", req.card_last4) else "4242",
+            "display_label": f"EMI {req.emi_months}m · {req.card_brand} •••• {req.card_last4}",
+            "challenge_type": "emi_otp",
+            "details": {
+                "method": "emi",
+                "months": req.emi_months,
+                "monthly_installment_cents": per_month,
+                "currency": currency,
+            },
+        }
+
+    if method == "paylater":
+        valid_pl = {p["id"]: p["name"] for p in PAYLATER_PROVIDERS}
+        pl_id = req.paylater_id or "simpl"
+        if pl_id not in valid_pl:
+            raise BillingError("INVALID_PAYLATER", "Select a supported Pay Later provider.", 400)
+        pl_name = valid_pl[pl_id]
+        return {
+            "outcome": req.demo_outcome,
+            "failure_code": "paylater_limit_exceeded",
+            "failure_message": f"{pl_name} Pay Later credit limit check declined in Demo mode.",
+            "brand": f"Pay Later ({pl_name})",
+            "last4": "0000",
+            "display_label": f"Pay Later · {pl_name}",
+            "challenge_type": "paylater_otp",
+            "details": {"method": "paylater", "provider": pl_id, "provider_name": pl_name},
+        }
+
+    raise BillingError("INVALID_PAYMENT_METHOD", f"Unsupported demo method '{method}'.", 400)
+
+
 def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: str, duration_days: int) -> dict[str, Any]:
     tx_id = f"tx_demo_{uuid.uuid4().hex[:12]}"
     invoice = _invoice_number("demo")
+    desc = _demo_method_descriptor(req, amount_cents, currency)
+    outcome = desc["outcome"]
 
-    now_tm = time.gmtime()
-    is_card_expired = req.exp_year < now_tm.tm_year or (req.exp_year == now_tm.tm_year and req.exp_month < now_tm.tm_mon)
-
-    if req.card_token == "tok_demo_decline_0002" or req.card_last4 == "0002":
+    if outcome == "declined":
         tx = BillingRepository.create_transaction(
             tx_id=tx_id,
             user_id=req.user_id,
@@ -325,38 +787,21 @@ def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: st
             provider="demo_simulator",
             status="declined",
             invoice_number=invoice,
-            card_brand=req.card_brand,
-            card_last4=req.card_last4,
-            failure_code="insufficient_funds",
-            failure_message=f"Test card •••• {req.card_last4} declined: Insufficient funds (no charge made).",
+            card_brand=desc["brand"],
+            card_last4=desc["last4"],
+            payment_method_type=req.payment_method,
+            method_details=desc["details"],
+            failure_code=desc["failure_code"],
+            failure_message=desc["failure_message"],
         )
-        _audit_billing_event("BILLING_DEMO_DECLINED", req.user_id, {"plan_id": req.plan_id, "last4": req.card_last4})
+        _audit_billing_event(
+            "BILLING_DEMO_DECLINED",
+            req.user_id,
+            {"plan_id": req.plan_id, "method": req.payment_method, "last4": desc["last4"]},
+        )
+        err_code = "CARD_EXPIRED" if desc["failure_code"] == "expired_card" else "CARD_DECLINED"
         raise BillingError(
-            "CARD_DECLINED",
-            tx["failure_message"],
-            402,
-            {"status": "declined", "transaction": tx},
-        )
-
-    if req.card_token == "tok_demo_expired_0069" or req.card_last4 == "0069" or is_card_expired:
-        tx = BillingRepository.create_transaction(
-            tx_id=tx_id,
-            user_id=req.user_id,
-            plan_id=req.plan_id,
-            billing_cycle=req.billing_cycle,
-            amount_cents=amount_cents,
-            currency=currency,
-            mode="demo",
-            provider="demo_simulator",
-            status="declined",
-            invoice_number=invoice,
-            card_brand=req.card_brand,
-            card_last4=req.card_last4,
-            failure_code="expired_card",
-            failure_message=f"Card •••• {req.card_last4} is expired. Try a future expiry date.",
-        )
-        raise BillingError(
-            "CARD_EXPIRED",
+            err_code,
             tx["failure_message"],
             402,
             {"status": "declined", "transaction": tx},
@@ -368,15 +813,18 @@ def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: st
         user_id=req.user_id,
         provider="demo_simulator",
         mode="demo",
-        brand=req.card_brand,
-        last4=req.card_last4,
+        brand=desc["brand"],
+        last4=desc["last4"],
         exp_month=req.exp_month,
         exp_year=req.exp_year,
         cardholder_name=req.cardholder_name or "Demo Subscriber",
-        psp_payment_method_id=req.card_token or f"tok_demo_{req.card_last4}",
+        psp_payment_method_id=req.card_token or f"tok_demo_{req.payment_method}_{desc['last4']}",
+        method_type=req.payment_method,
+        display_label=desc["display_label"],
+        details=desc["details"],
     )
 
-    if req.card_token == "tok_demo_3ds_3155" or req.card_last4 == "3155":
+    if outcome == "requires_action":
         tx = BillingRepository.create_transaction(
             tx_id=tx_id,
             user_id=req.user_id,
@@ -389,13 +837,17 @@ def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: st
             status="requires_action",
             invoice_number=invoice,
             payment_method_id=pm_id,
-            card_brand=req.card_brand,
-            card_last4=req.card_last4,
+            card_brand=desc["brand"],
+            card_last4=desc["last4"],
+            payment_method_type=req.payment_method,
+            method_details=desc["details"],
             psp_session_id=f"3ds_{tx_id}",
         )
         return {
             "status": "requires_action",
             "mode": "demo",
+            "payment_method_type": req.payment_method,
+            "challenge_type": desc["challenge_type"],
             "challenge_id": tx_id,
             "demo_otp_hint": "123456",
             "transaction": tx,
@@ -414,12 +866,18 @@ def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: st
         status="succeeded",
         invoice_number=invoice,
         payment_method_id=pm_id,
-        card_brand=req.card_brand,
-        card_last4=req.card_last4,
+        card_brand=desc["brand"],
+        card_last4=desc["last4"],
+        payment_method_type=req.payment_method,
+        method_details=desc["details"],
         psp_session_id=f"sim_{tx_id}",
     )
     entitlements.activate_paid_subscription(req.user_id, req.plan_id, duration_days=duration_days)
-    _audit_billing_event("BILLING_DEMO_SUCCEEDED", req.user_id, {"plan_id": req.plan_id, "tx_id": tx_id, "last4": req.card_last4})
+    _audit_billing_event(
+        "BILLING_DEMO_SUCCEEDED",
+        req.user_id,
+        {"plan_id": req.plan_id, "tx_id": tx_id, "method": req.payment_method, "last4": desc["last4"]},
+    )
     return {
         "status": "succeeded",
         "mode": "demo",
@@ -430,6 +888,7 @@ def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: st
 
 
 def confirm_demo_3ds(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Complete a simulated 3DS / UPI Collect / Bank / Wallet / EMI / PayLater challenge."""
     tx_id = str(body.get("challenge_id") or body.get("tx_id") or "").strip()
     action = str(body.get("action") or "approve").strip().lower()
     otp = str(body.get("otp") or "").strip()
@@ -438,7 +897,7 @@ def confirm_demo_3ds(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
         raise BillingError("MISSING_CHALLENGE", "challenge_id is required.", 400)
     tx = BillingRepository.get_transaction(tx_id, user_id=user_id)
     if not tx:
-        raise BillingError("CHALLENGE_NOT_FOUND", "3DS challenge transaction not found.", 404)
+        raise BillingError("CHALLENGE_NOT_FOUND", "Verification challenge transaction not found.", 404)
     if tx["status"] != "requires_action":
         raise BillingError("INVALID_CHALLENGE_STATE", f"Transaction is already {tx['status']}.", 409)
 
@@ -447,18 +906,19 @@ def confirm_demo_3ds(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
             tx_id,
             status="declined",
             failure_code="3ds_authentication_failed",
-            failure_message="3D-Secure verification failed or was cancelled (demo OTP is 123456).",
+            failure_message="Payment authentication failed or was cancelled (demo OTP is 123456).",
         )
         raise BillingError(
             "3DS_FAILED",
-            updated["failure_message"] if updated else "3D-Secure verification failed.",
+            updated["failure_message"] if updated else "Payment authentication failed.",
             402,
             {"status": "declined", "transaction": updated},
         )
 
     duration_days = 7 if tx["plan_id"] == "starter" else (365 if tx["billing_cycle"] == "annual" else 30)
-    updated = BillingRepository.update_transaction(tx_id, status="succeeded")
-    entitlements.activate_paid_subscription(user_id, tx["plan_id"], duration_days=duration_days)
+    updated, newly_completed = BillingRepository.complete_transaction_once(tx_id)
+    if newly_completed:
+        entitlements.activate_paid_subscription(user_id, tx["plan_id"], duration_days=duration_days)
     _audit_billing_event("BILLING_DEMO_3DS_SUCCEEDED", user_id, {"plan_id": tx["plan_id"], "tx_id": tx_id})
     return {
         "status": "succeeded",
@@ -468,32 +928,385 @@ def confirm_demo_3ds(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# --- Razorpay HTTP & Crypto Helpers ---------------------------------------------------------------
+def _razorpay_request(method: str, path: str, json_body: dict[str, Any] | None = None) -> dict[str, Any]:
+    key_id = razorpay_key_id()
+    key_secret = razorpay_key_secret()
+    if not key_id or not key_secret:
+        raise BillingError(
+            "RAZORPAY_NOT_CONFIGURED",
+            "Razorpay API keys (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are not configured on the server.",
+            503,
+        )
+    url = f"{RAZORPAY_API_BASE}{path}"
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.request(
+                method.upper(),
+                url,
+                auth=(key_id, key_secret),
+                json=json_body,
+                headers={"Accept": "application/json"},
+            )
+    except httpx.HTTPError as exc:
+        raise BillingError(
+            "RAZORPAY_NETWORK_ERROR",
+            f"Could not reach Razorpay API: {exc}",
+            502,
+        ) from exc
+
+    data: dict[str, Any] = {}
+    try:
+        parsed = resp.json()
+        if isinstance(parsed, dict):
+            data = parsed
+    except Exception:
+        data = {}
+
+    if resp.status_code >= 400:
+        err = data.get("error") if isinstance(data.get("error"), dict) else {}
+        desc = err.get("description") or data.get("message") or f"Razorpay API error ({resp.status_code})"
+        code = err.get("code") or "RAZORPAY_API_ERROR"
+        raise BillingError(str(code), str(desc), 502 if resp.status_code >= 500 else 400)
+
+    return data
+
+
+def _verify_razorpay_order_signature(order_id: str, payment_id: str, signature: str, secret: str) -> bool:
+    payload = f"{order_id}|{payment_id}".encode("utf-8")
+    expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature.strip())
+
+
+def _verify_razorpay_subscription_signature(payment_id: str, subscription_id: str, signature: str, secret: str) -> bool:
+    payload = f"{payment_id}|{subscription_id}".encode("utf-8")
+    expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature.strip())
+
+
+def _extract_razorpay_payment_metadata(payment: dict[str, Any]) -> dict[str, Any]:
+    """Build masked payment method metadata from a verified Razorpay payment entity (never raw PAN)."""
+    method = str(payment.get("method") or "card").strip().lower()
+    if method == "card":
+        card = payment.get("card") if isinstance(payment.get("card"), dict) else {}
+        network = str(card.get("network") or "Card").strip() or "Card"
+        card_type = str(card.get("type") or "").strip().lower()
+        last4 = str(card.get("last4") or "0000").strip()
+        if not re.fullmatch(r"\d{4}", last4):
+            last4 = "0000"
+        name = str(card.get("name") or "").strip()[:80]
+        label = f"{network} •••• {last4}"
+        return {
+            "method_type": "card",
+            "brand": network,
+            "last4": last4,
+            "exp_month": 12,
+            "exp_year": 2029,
+            "cardholder_name": name,
+            "display_label": label,
+            "psp_payment_method_id": str(payment.get("token_id") or payment.get("id") or ""),
+            "details": {
+                "method": "card",
+                "network": network,
+                "card_type": card_type,
+                "issuer": card.get("issuer"),
+                "last4": last4,
+            },
+        }
+
+    if method == "upi":
+        vpa_raw = str(payment.get("vpa") or (payment.get("upi") or {}).get("vpa") or "upi@bank")
+        masked = _mask_vpa(vpa_raw)
+        return {
+            "method_type": "upi",
+            "brand": "UPI",
+            "last4": "0000",
+            "exp_month": 12,
+            "exp_year": 2029,
+            "cardholder_name": "",
+            "display_label": f"UPI · {masked}",
+            "psp_payment_method_id": str(payment.get("token_id") or payment.get("id") or ""),
+            "details": {"method": "upi", "vpa_masked": masked},
+        }
+
+    if method == "netbanking":
+        bank = str(payment.get("bank") or "Netbanking").strip()
+        return {
+            "method_type": "netbanking",
+            "brand": f"Netbanking ({bank})",
+            "last4": "0000",
+            "exp_month": 12,
+            "exp_year": 2029,
+            "cardholder_name": "",
+            "display_label": f"Netbanking · {bank}",
+            "psp_payment_method_id": str(payment.get("id") or ""),
+            "details": {"method": "netbanking", "bank_code": bank},
+        }
+
+    if method == "wallet":
+        wallet = str(payment.get("wallet") or "Wallet").strip()
+        return {
+            "method_type": "wallet",
+            "brand": f"Wallet ({wallet.title()})",
+            "last4": "0000",
+            "exp_month": 12,
+            "exp_year": 2029,
+            "cardholder_name": "",
+            "display_label": f"Wallet · {wallet.title()}",
+            "psp_payment_method_id": str(payment.get("id") or ""),
+            "details": {"method": "wallet", "wallet": wallet},
+        }
+
+    if method == "emi":
+        card = payment.get("card") if isinstance(payment.get("card"), dict) else {}
+        network = str(card.get("network") or "EMI").strip()
+        last4 = str(card.get("last4") or "0000").strip()
+        if not re.fullmatch(r"\d{4}", last4):
+            last4 = "0000"
+        return {
+            "method_type": "emi",
+            "brand": f"EMI ({network})",
+            "last4": last4,
+            "exp_month": 12,
+            "exp_year": 2029,
+            "cardholder_name": "",
+            "display_label": f"EMI · {network} •••• {last4}" if last4 != "0000" else f"EMI · {network}",
+            "psp_payment_method_id": str(payment.get("id") or ""),
+            "details": {"method": "emi", "network": network, "last4": last4},
+        }
+
+    if method == "paylater":
+        provider = str(payment.get("wallet") or "Pay Later").strip()
+        return {
+            "method_type": "paylater",
+            "brand": f"Pay Later ({provider.title()})",
+            "last4": "0000",
+            "exp_month": 12,
+            "exp_year": 2029,
+            "cardholder_name": "",
+            "display_label": f"Pay Later · {provider.title()}",
+            "psp_payment_method_id": str(payment.get("id") or ""),
+            "details": {"method": "paylater", "provider": provider},
+        }
+
+    return {
+        "method_type": method or "other",
+        "brand": method.title() or "Razorpay",
+        "last4": "0000",
+        "exp_month": 12,
+        "exp_year": 2029,
+        "cardholder_name": "",
+        "display_label": method.title() or "Razorpay",
+        "psp_payment_method_id": str(payment.get("id") or ""),
+        "details": {"method": method},
+    }
+
+
+def _complete_razorpay_payment_record(
+    *,
+    tx: dict[str, Any],
+    payment: dict[str, Any],
+    order_id: str | None = None,
+    subscription_id: str | None = None,
+    source: str,
+) -> dict[str, Any]:
+    """Validate Razorpay payment amount/currency, save masked method, and activate plan idempotently."""
+    payment_id = str(payment.get("id") or "").strip()
+    rzp_amount = payment.get("amount")
+    rzp_currency = str(payment.get("currency") or "").strip().upper()
+    if rzp_amount is not None and int(rzp_amount) != int(tx["amount_cents"]):
+        raise BillingError(
+            "AMOUNT_MISMATCH",
+            f"Razorpay payment amount ({rzp_amount}) does not match order amount ({tx['amount_cents']}).",
+            400,
+        )
+    if rzp_currency and rzp_currency != str(tx["currency"]).upper():
+        raise BillingError(
+            "CURRENCY_MISMATCH",
+            f"Razorpay payment currency ({rzp_currency}) does not match order currency ({tx['currency']}).",
+            400,
+        )
+
+    meta = _extract_razorpay_payment_metadata(payment)
+    pm_id = f"pm_rzp_{uuid.uuid4().hex[:10]}"
+
+    # Atomically claim completion first so concurrent /verify and /webhook never double-activate.
+    updated_tx, newly_completed = BillingRepository.complete_transaction_once(
+        tx["id"],
+        payment_method_id=pm_id if not tx.get("payment_method_id") else None,
+        payment_method_type=meta["method_type"],
+        card_brand=meta["brand"],
+        card_last4=meta["last4"],
+        psp_order_id=order_id or tx.get("psp_order_id"),
+        psp_payment_id=payment_id or tx.get("psp_payment_id"),
+        psp_subscription_id=subscription_id or tx.get("psp_subscription_id"),
+        method_details=meta["details"],
+    )
+
+    pm = None
+    if newly_completed:
+        pm = BillingRepository.save_payment_method(
+            method_id=pm_id,
+            user_id=tx["user_id"],
+            provider="razorpay",
+            mode="live",
+            brand=meta["brand"],
+            last4=meta["last4"],
+            exp_month=meta["exp_month"],
+            exp_year=meta["exp_year"],
+            cardholder_name=meta["cardholder_name"],
+            psp_payment_method_id=meta["psp_payment_method_id"] or payment_id,
+            method_type=meta["method_type"],
+            display_label=meta["display_label"],
+            details=meta["details"],
+        )
+        duration_days = 7 if tx["plan_id"] == "starter" else (365 if tx["billing_cycle"] == "annual" else 30)
+        entitlements.activate_paid_subscription(tx["user_id"], tx["plan_id"], duration_days=duration_days)
+        _audit_billing_event(
+            f"BILLING_RAZORPAY_{source.upper()}_ACTIVATED",
+            tx["user_id"],
+            {
+                "plan_id": tx["plan_id"],
+                "tx_id": tx["id"],
+                "payment_id": payment_id,
+                "method": meta["method_type"],
+            },
+        )
+    else:
+        existing_pms = BillingRepository.list_payment_methods(tx["user_id"])
+        pm = existing_pms[0] if existing_pms else None
+
+    return {
+        "status": "succeeded",
+        "mode": "live",
+        "provider": "razorpay",
+        "already_processed": not newly_completed,
+        "transaction": updated_tx,
+        "payment_method": pm,
+        "plan_status": entitlements.plan_status(tx["user_id"]),
+    }
+
+
 def _process_live_checkout(req: CheckoutRequest, amount_cents: int, currency: str) -> dict[str, Any]:
-    """Create a pending server-authoritative PSP checkout session (PCI-SAQ-A)."""
-    session_id = f"cs_{psp_provider_name()}_{uuid.uuid4().hex[:14]}"
+    """Create a pending server-authoritative Razorpay (or Stripe) checkout session (PCI-SAQ-A)."""
+    provider = psp_provider_name()
     tx_id = f"tx_live_{uuid.uuid4().hex[:12]}"
     invoice = _invoice_number("live")
 
     if not psp_configured():
+        session_id = f"cs_{provider}_{uuid.uuid4().hex[:14]}"
+        required_keys = (
+            "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET"
+            if provider == "razorpay"
+            else "STRIPE_SECRET_KEY / TECTONIC_PSP_SECRET_KEY + webhook secret"
+        )
         return {
             "status": "psp_unconfigured",
             "mode": "live",
-            "provider": psp_provider_name(),
+            "provider": provider,
             "message": (
-                f"Live {psp_provider_name().title()} Gateway requires server PSP keys "
-                "(STRIPE_SECRET_KEY / TECTONIC_PSP_SECRET_KEY + webhook secret) before collecting real cards. "
-                "Switch to Demo Card Simulator for your presentation, or add sandbox PSP keys in .env."
+                f"Live {provider.title()} Gateway requires server PSP keys ({required_keys}) before collecting real payments. "
+                "Switch to Demo Simulator for your presentation, or add Razorpay Test/Live keys in .env."
             ),
             "checkout_session_preview": {
                 "session_id": session_id,
                 "plan_id": req.plan_id,
                 "billing_cycle": req.billing_cycle,
+                "payment_method": req.payment_method,
                 "amount_cents": amount_cents,
                 "currency": currency,
-                "metadata": {"user_id": req.user_id, "plan_id": req.plan_id},
+                "metadata": {"tx_id": tx_id, "user_id": req.user_id, "plan_id": req.plan_id},
+                "verify_endpoint": "/api/billing/razorpay/verify" if provider == "razorpay" else "/api/billing/webhook",
                 "webhook_activation": "/api/billing/webhook (HMAC-SHA256 verified)",
             },
         }
+
+    if provider == "razorpay":
+        return _create_razorpay_checkout_session(req, tx_id, invoice, amount_cents, currency)
+
+    # Generic / Stripe-compatible pending session
+    session_id = f"cs_{provider}_{uuid.uuid4().hex[:14]}"
+    tx = BillingRepository.create_transaction(
+        tx_id=tx_id,
+        user_id=req.user_id,
+        plan_id=req.plan_id,
+        billing_cycle=req.billing_cycle,
+        amount_cents=amount_cents,
+        currency=currency,
+        mode="live",
+        provider=provider,
+        status="pending",
+        invoice_number=invoice,
+        card_brand=req.card_brand,
+        card_last4=req.card_last4,
+        payment_method_type=req.payment_method,
+        psp_session_id=session_id,
+    )
+    _audit_billing_event("BILLING_LIVE_SESSION_CREATED", req.user_id, {"plan_id": req.plan_id, "session_id": session_id})
+    return {
+        "status": "pending",
+        "mode": "live",
+        "provider": provider,
+        "session_id": session_id,
+        "transaction": tx,
+        "message": "Checkout session created. Awaiting verified PSP webhook confirmation.",
+    }
+
+
+def _create_razorpay_checkout_session(
+    req: CheckoutRequest,
+    tx_id: str,
+    invoice: str,
+    amount_cents: int,
+    currency: str,
+) -> dict[str, Any]:
+    from .db import UserRepository
+
+    user = UserRepository.get_by_id(req.user_id) or {}
+    notes = {
+        "tx_id": tx_id,
+        "user_id": req.user_id,
+        "plan_id": req.plan_id,
+        "billing_cycle": req.billing_cycle,
+        "preferred_method": req.payment_method,
+        "invoice_number": invoice,
+    }
+
+    rzp_sub_id: str | None = None
+    rzp_order_id: str | None = None
+    configured_plan_id = razorpay_plan_id(req.plan_id, req.billing_cycle) if req.auto_renew and req.plan_id != "starter" else ""
+
+    if configured_plan_id:
+        sub_res = _razorpay_request(
+            "POST",
+            "/subscriptions",
+            {
+                "plan_id": configured_plan_id,
+                "total_count": 10 if req.billing_cycle == "annual" else 120,
+                "quantity": 1,
+                "customer_notify": 1,
+                "notes": notes,
+            },
+        )
+        rzp_sub_id = str(sub_res.get("id") or "").strip()
+        if not rzp_sub_id:
+            raise BillingError("RAZORPAY_SUBSCRIPTION_ERROR", "Razorpay did not return a subscription id.", 502)
+        session_id = rzp_sub_id
+    else:
+        order_res = _razorpay_request(
+            "POST",
+            "/orders",
+            {
+                "amount": amount_cents,
+                "currency": currency,
+                "receipt": invoice[:40],
+                "notes": notes,
+            },
+        )
+        rzp_order_id = str(order_res.get("id") or "").strip()
+        if not rzp_order_id:
+            raise BillingError("RAZORPAY_ORDER_ERROR", "Razorpay did not return an order id.", 502)
+        session_id = rzp_order_id
 
     tx = BillingRepository.create_transaction(
         tx_id=tx_id,
@@ -503,29 +1316,197 @@ def _process_live_checkout(req: CheckoutRequest, amount_cents: int, currency: st
         amount_cents=amount_cents,
         currency=currency,
         mode="live",
-        provider=psp_provider_name(),
+        provider="razorpay",
         status="pending",
         invoice_number=invoice,
-        card_brand=req.card_brand,
-        card_last4=req.card_last4,
+        card_brand=req.payment_method.upper(),
+        card_last4="0000",
+        payment_method_type=req.payment_method,
         psp_session_id=session_id,
+        psp_order_id=rzp_order_id,
+        psp_subscription_id=rzp_sub_id,
+        method_details={"preferred_method": req.payment_method, "auto_renew": bool(rzp_sub_id)},
     )
-    _audit_billing_event("BILLING_LIVE_SESSION_CREATED", req.user_id, {"plan_id": req.plan_id, "session_id": session_id})
+    _audit_billing_event(
+        "BILLING_RAZORPAY_ORDER_CREATED",
+        req.user_id,
+        {"plan_id": req.plan_id, "tx_id": tx_id, "order_id": rzp_order_id, "subscription_id": rzp_sub_id},
+    )
+
+    plan_label = get_plan_pricing()[req.plan_id]["plan_id"].title()
+    cycle_label = "7-Day Trial Verification" if req.plan_id == "starter" else f"{req.billing_cycle.title()} Plan"
+    prefill: dict[str, Any] = {
+        "name": req.cardholder_name or user.get("username") or "Tectonic Builder",
+        "email": req.customer_email or user.get("email") or "",
+    }
+    if req.customer_phone:
+        prefill["contact"] = req.customer_phone
+    if req.payment_method in ("card", "upi", "netbanking", "wallet", "emi"):
+        prefill["method"] = req.payment_method
+
     return {
         "status": "pending",
         "mode": "live",
-        "provider": psp_provider_name(),
+        "provider": "razorpay",
         "session_id": session_id,
+        "tx_id": tx_id,
         "transaction": tx,
-        "message": "Checkout session created. Awaiting verified PSP webhook confirmation.",
+        "razorpay": {
+            "key_id": razorpay_key_id(),
+            "order_id": rzp_order_id,
+            "subscription_id": rzp_sub_id,
+            "amount": amount_cents,
+            "currency": currency,
+            "name": "Tectonic Agent Studio",
+            "description": f"{plan_label} · {cycle_label}",
+            "preferred_method": req.payment_method,
+            "prefill": prefill,
+            "notes": notes,
+        },
+        "message": "Razorpay checkout initialized. Complete payment in the Razorpay window.",
     }
+
+
+def verify_razorpay_payment(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Cryptographically verify Razorpay Checkout callback + confirm payment status via Razorpay REST API."""
+    reject_raw_card_fields(body)
+    secret = razorpay_key_secret()
+    if not secret or not razorpay_key_id():
+        raise BillingError("RAZORPAY_NOT_CONFIGURED", "Razorpay server keys are not configured.", 503)
+
+    tx_id = str(body.get("tx_id") or "").strip()
+    payment_id = str(body.get("razorpay_payment_id") or "").strip()
+    order_id = str(body.get("razorpay_order_id") or "").strip()
+    subscription_id = str(body.get("razorpay_subscription_id") or "").strip()
+    signature = str(body.get("razorpay_signature") or "").strip()
+
+    if not payment_id or not signature or (not order_id and not subscription_id):
+        raise BillingError(
+            "MISSING_RAZORPAY_FIELDS",
+            "razorpay_payment_id, razorpay_signature, and razorpay_order_id (or razorpay_subscription_id) are required.",
+            400,
+        )
+
+    tx = BillingRepository.get_transaction(tx_id, user_id=user_id) if tx_id else None
+    if tx is None:
+        tx = BillingRepository.get_transaction_by_psp_ref(order_id=order_id or None, subscription_id=subscription_id or None)
+        if tx and tx["user_id"] != user_id:
+            tx = None
+    if tx is None:
+        raise BillingError("TRANSACTION_NOT_FOUND", "Matching pending transaction not found for this account.", 404)
+
+    if order_id and tx.get("psp_order_id") and tx["psp_order_id"] != order_id:
+        raise BillingError("ORDER_MISMATCH", "Razorpay order_id does not match this transaction.", 400)
+    if subscription_id and tx.get("psp_subscription_id") and tx["psp_subscription_id"] != subscription_id:
+        raise BillingError("SUBSCRIPTION_MISMATCH", "Razorpay subscription_id does not match this transaction.", 400)
+
+    sig_ok = (
+        _verify_razorpay_subscription_signature(payment_id, subscription_id, signature, secret)
+        if subscription_id
+        else _verify_razorpay_order_signature(order_id, payment_id, signature, secret)
+    )
+    if not sig_ok:
+        BillingRepository.update_transaction(
+            tx["id"],
+            status="declined",
+            psp_payment_id=payment_id,
+            failure_code="invalid_signature",
+            failure_message="Razorpay payment signature verification failed.",
+        )
+        raise BillingError("INVALID_RAZORPAY_SIGNATURE", "Razorpay payment signature verification failed.", 401)
+
+    # If webhook already settled this transaction, return idempotently without duplicate activation.
+    if tx["status"] == "succeeded":
+        existing_pms = BillingRepository.list_payment_methods(user_id)
+        return {
+            "status": "succeeded",
+            "mode": "live",
+            "provider": "razorpay",
+            "already_processed": True,
+            "transaction": tx,
+            "payment_method": existing_pms[0] if existing_pms else None,
+            "plan_status": entitlements.plan_status(user_id),
+        }
+
+    # Authoritative server-to-server payment check via Razorpay API
+    payment = _razorpay_request("GET", f"/payments/{payment_id}")
+    if order_id and payment.get("order_id") and str(payment.get("order_id")) != order_id:
+        raise BillingError("ORDER_MISMATCH", "Verified Razorpay payment belongs to a different order.", 400)
+
+    pay_status = str(payment.get("status") or "").strip().lower()
+    if pay_status == "authorized":
+        payment = _razorpay_request(
+            "POST",
+            f"/payments/{payment_id}/capture",
+            {"amount": int(tx["amount_cents"]), "currency": str(tx["currency"]).upper()},
+        )
+        pay_status = str(payment.get("status") or "").strip().lower()
+
+    if pay_status != "captured":
+        err_code = str(payment.get("error_code") or f"payment_{pay_status or 'not_captured'}")
+        err_desc = str(payment.get("error_description") or f"Payment status is '{pay_status}', expected 'captured'.")
+        BillingRepository.update_transaction(
+            tx["id"],
+            status="declined",
+            psp_payment_id=payment_id,
+            failure_code=err_code,
+            failure_message=err_desc,
+        )
+        raise BillingError("PAYMENT_NOT_CAPTURED", err_desc, 402)
+
+    return _complete_razorpay_payment_record(
+        tx=tx,
+        payment=payment,
+        order_id=order_id or payment.get("order_id"),
+        subscription_id=subscription_id or None,
+        source="verify",
+    )
+
+
+def cancel_pending_checkout(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    tx_id = str(body.get("tx_id") or "").strip()
+    if not tx_id:
+        raise BillingError("MISSING_TX_ID", "tx_id is required.", 400)
+    tx = BillingRepository.get_transaction(tx_id, user_id=user_id)
+    if not tx:
+        raise BillingError("TRANSACTION_NOT_FOUND", "Transaction not found.", 404)
+    if tx["status"] in ("succeeded",):
+        return {"status": "succeeded", "transaction": tx, "plan_status": entitlements.plan_status(user_id)}
+    if tx["status"] in ("pending", "requires_action"):
+        tx = BillingRepository.update_transaction(
+            tx_id,
+            status="cancelled",
+            failure_code="user_cancelled",
+            failure_message=str(body.get("reason") or "Checkout closed before completion."),
+        ) or tx
+    return {"status": tx["status"], "transaction": tx}
+
+
+def record_checkout_failure(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    tx_id = str(body.get("tx_id") or "").strip()
+    if not tx_id:
+        raise BillingError("MISSING_TX_ID", "tx_id is required.", 400)
+    tx = BillingRepository.get_transaction(tx_id, user_id=user_id)
+    if not tx:
+        raise BillingError("TRANSACTION_NOT_FOUND", "Transaction not found.", 404)
+    if tx["status"] == "succeeded":
+        return {"status": "succeeded", "transaction": tx, "plan_status": entitlements.plan_status(user_id)}
+    tx = BillingRepository.update_transaction(
+        tx_id,
+        status="declined",
+        psp_payment_id=str(body.get("razorpay_payment_id") or "").strip() or None,
+        failure_code=str(body.get("code") or "payment_failed")[:64],
+        failure_message=str(body.get("description") or body.get("reason") or "Payment failed at Razorpay.")[:240],
+    ) or tx
+    _audit_billing_event("BILLING_RAZORPAY_FAILED", user_id, {"tx_id": tx_id, "code": tx.get("failure_code")})
+    return {"status": "declined", "transaction": tx}
 
 
 def _verify_webhook_hmac(raw_body: bytes, sig_header: str | None, secret: str) -> None:
     if not sig_header:
         raise BillingError("MISSING_WEBHOOK_SIGNATURE", "Missing webhook signature header.", 401)
 
-    # Supports both standard `t=<ts>,v1=<hex>` and raw `<hex>` signatures.
+    # Supports both `t=<ts>,v1=<hex>` (Stripe style) and raw `<hex>` HMAC-SHA256 (Razorpay X-Razorpay-Signature).
     parts: dict[str, str] = {}
     if "=" in sig_header and "," in sig_header:
         for chunk in sig_header.split(","):
@@ -552,8 +1533,104 @@ def _verify_webhook_hmac(raw_body: bytes, sig_header: str | None, secret: str) -
         raise BillingError("INVALID_WEBHOOK_SIGNATURE", "Webhook signature verification failed.", 401)
 
 
-def handle_webhook(raw_body: bytes, sig_header: str | None) -> dict[str, Any]:
-    """Verify signed PSP webhook event, deduplicate replay events, and activate paid subscription."""
+def _handle_razorpay_webhook_event(event: dict[str, Any], event_id: str) -> dict[str, Any]:
+    event_name = str(event.get("event") or "").strip()
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    payment_entity = (
+        payload.get("payment", {}).get("entity")
+        if isinstance(payload.get("payment"), dict)
+        else {}
+    )
+    order_entity = (
+        payload.get("order", {}).get("entity")
+        if isinstance(payload.get("order"), dict)
+        else {}
+    )
+    sub_entity = (
+        payload.get("subscription", {}).get("entity")
+        if isinstance(payload.get("subscription"), dict)
+        else {}
+    )
+    if not isinstance(payment_entity, dict):
+        payment_entity = {}
+    if not isinstance(order_entity, dict):
+        order_entity = {}
+    if not isinstance(sub_entity, dict):
+        sub_entity = {}
+
+    notes: dict[str, Any] = {}
+    for src in (sub_entity.get("notes"), order_entity.get("notes"), payment_entity.get("notes")):
+        if isinstance(src, dict):
+            notes.update(src)
+
+    order_id = str(payment_entity.get("order_id") or order_entity.get("id") or "").strip() or None
+    subscription_id = str(sub_entity.get("id") or notes.get("subscription_id") or "").strip() or None
+    payment_id = str(payment_entity.get("id") or "").strip() or None
+    tx_id = str(notes.get("tx_id") or "").strip() or None
+
+    tx = BillingRepository.get_transaction(tx_id) if tx_id else None
+    if tx is None:
+        tx = BillingRepository.get_transaction_by_psp_ref(
+            order_id=order_id,
+            subscription_id=subscription_id,
+            payment_id=payment_id,
+        )
+
+    if event_name in ("payment.captured", "order.paid", "subscription.charged", "subscription.activated"):
+        if tx is not None:
+            res = _complete_razorpay_payment_record(
+                tx=tx,
+                payment=payment_entity or {
+                    "id": payment_id or f"pay_{event_id}",
+                    "amount": tx["amount_cents"],
+                    "currency": tx["currency"],
+                    "method": payment_entity.get("method") or tx.get("payment_method_type") or "card",
+                },
+                order_id=order_id,
+                subscription_id=subscription_id,
+                source="webhook",
+            )
+            return {
+                "received": True,
+                "duplicate": False,
+                "event_id": event_id,
+                "activated": not res.get("already_processed", False),
+            }
+
+        user_id = str(notes.get("user_id") or "").strip()
+        plan_id = str(notes.get("plan_id") or "").strip().lower()
+        billing_cycle = str(notes.get("billing_cycle") or "monthly").strip().lower()
+        pricing = get_plan_pricing()
+        if user_id and plan_id in pricing and pricing[plan_id]["billing_supported"]:
+            duration_days = 7 if plan_id == "starter" else (365 if billing_cycle == "annual" else 30)
+            entitlements.activate_paid_subscription(user_id, plan_id, duration_days=duration_days)
+            _audit_billing_event("BILLING_WEBHOOK_ACTIVATED", user_id, {"event_id": event_id, "plan_id": plan_id})
+            return {"received": True, "duplicate": False, "event_id": event_id, "activated": True}
+        return {"received": True, "duplicate": False, "event_id": event_id, "activated": False}
+
+    if event_name in ("payment.failed", "subscription.halted") and tx is not None and tx["status"] != "succeeded":
+        BillingRepository.update_transaction(
+            tx["id"],
+            status="declined",
+            psp_payment_id=payment_id,
+            failure_code=str(payment_entity.get("error_code") or event_name),
+            failure_message=str(payment_entity.get("error_description") or "Payment failed at Razorpay."),
+        )
+        return {"received": True, "duplicate": False, "event_id": event_id, "activated": False}
+
+    if event_name in ("refund.processed", "refund.created") and tx is not None:
+        BillingRepository.update_transaction(
+            tx["id"],
+            status="refunded",
+            failure_code="refunded",
+            failure_message="Payment refunded at Razorpay.",
+        )
+
+    return {"received": True, "duplicate": False, "event_id": event_id, "activated": False}
+
+
+def handle_webhook(raw_body: bytes, sig_header: str | None, event_id_header: str | None = None) -> dict[str, Any]:
+    """Verify signed Razorpay or Stripe webhook event, deduplicate replays, and activate paid subscription."""
     secret = webhook_secret()
     if not secret:
         raise BillingError("WEBHOOK_SECRET_NOT_CONFIGURED", "Webhook secret is not configured on server.", 503)
@@ -565,6 +1642,22 @@ def handle_webhook(raw_body: bytes, sig_header: str | None) -> dict[str, Any]:
     except Exception as exc:
         raise BillingError("INVALID_WEBHOOK_JSON", "Malformed webhook JSON body.", 400) from exc
 
+    if not isinstance(event, dict):
+        raise BillingError("INVALID_WEBHOOK_EVENT", "Webhook payload must be a JSON object.", 400)
+
+    # Razorpay webhook schema: {"event": "payment.captured", "payload": {...}} + X-Razorpay-Event-Id
+    if "event" in event and "payload" in event:
+        event_id = (
+            (event_id_header or "").strip()
+            or str(event.get("id") or "").strip()
+            or f"rzp_evt_{hashlib.sha256(raw_body).hexdigest()[:24]}"
+        )
+        is_new = BillingRepository.record_webhook_event_if_new(event_id, "razorpay")
+        if not is_new:
+            return {"received": True, "duplicate": True, "event_id": event_id}
+        return _handle_razorpay_webhook_event(event, event_id)
+
+    # Stripe-compatible webhook schema: {"id": "evt_...", "type": "...", "data": {...}}
     event_id = str(event.get("id") or "").strip()
     event_type = str(event.get("type") or "").strip()
     if not event_id or not event_type:
@@ -581,20 +1674,22 @@ def handle_webhook(raw_body: bytes, sig_header: str | None) -> dict[str, Any]:
     user_id = str((metadata or {}).get("user_id") or "").strip()
     plan_id = str((metadata or {}).get("plan_id") or "").strip().lower()
     billing_cycle = str((metadata or {}).get("billing_cycle") or "monthly").strip().lower()
+    pricing = get_plan_pricing()
 
     if event_type in ("checkout.session.completed", "payment_intent.succeeded", "invoice.paid"):
+        newly_activated = True
         if tx_id:
             tx = BillingRepository.get_transaction(tx_id)
             if tx:
                 user_id = user_id or tx["user_id"]
                 plan_id = plan_id or tx["plan_id"]
                 billing_cycle = tx.get("billing_cycle") or billing_cycle
-                BillingRepository.update_transaction(tx_id, status="succeeded")
-        if user_id and plan_id in PLAN_PRICING and PLAN_PRICING[plan_id]["billing_supported"]:
+                _, newly_activated = BillingRepository.complete_transaction_once(tx_id)
+        if newly_activated and user_id and plan_id in pricing and pricing[plan_id]["billing_supported"]:
             duration_days = 7 if plan_id == "starter" else (365 if billing_cycle == "annual" else 30)
             entitlements.activate_paid_subscription(user_id, plan_id, duration_days=duration_days)
             _audit_billing_event("BILLING_WEBHOOK_ACTIVATED", user_id, {"event_id": event_id, "plan_id": plan_id})
-        return {"received": True, "duplicate": False, "event_id": event_id, "activated": bool(user_id and plan_id)}
+        return {"received": True, "duplicate": False, "event_id": event_id, "activated": bool(user_id and plan_id and newly_activated)}
 
     if event_type in ("payment_intent.payment_failed", "charge.failed") and tx_id:
         BillingRepository.update_transaction(

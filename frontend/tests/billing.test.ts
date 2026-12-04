@@ -5,6 +5,9 @@ import {
   fmtMoney,
   fmtUsdCents,
   formatCardNumberInput,
+  formatSavedMethodLabel,
+  formatTransactionMethodLabel,
+  isValidUpiVpa,
   parseExpiry,
   passesLuhn,
   tokenizeDemoCardInBrowser,
@@ -61,5 +64,47 @@ describe('billing helpers', () => {
       cardholderName: 'Bad Card',
     });
     assert.equal(bad.ok, false);
+  });
+
+  it('validates UPI VPAs and formats multi-method transaction & saved method labels', () => {
+    assert.equal(isValidUpiVpa('success@razorpay'), true);
+    assert.equal(isValidUpiVpa('avery.sharma@okaxis'), true);
+    assert.equal(isValidUpiVpa('invalid-vpa'), false);
+
+    assert.equal(
+      formatTransactionMethodLabel({
+        id: 'tx_1',
+        plan_id: 'pro',
+        billing_cycle: 'monthly',
+        amount_cents: 249900,
+        currency: 'INR',
+        mode: 'live',
+        provider: 'razorpay',
+        payment_method_type: 'upi',
+        status: 'succeeded',
+        method_details: { method: 'upi', vpa_masked: 'pa***a@okaxis' },
+        invoice_number: 'INV-RZP-1',
+        created_at: 1,
+      }),
+      'UPI · pa***a@okaxis',
+    );
+
+    assert.equal(
+      formatSavedMethodLabel({
+        id: 'pm_1',
+        provider: 'razorpay',
+        mode: 'live',
+        method_type: 'netbanking',
+        display_label: 'Netbanking · HDFC',
+        brand: 'Netbanking (HDFC)',
+        last4: '0000',
+        exp_month: 12,
+        exp_year: 2029,
+        cardholder_name: '',
+        is_default: 1,
+        created_at: 1,
+      }),
+      'Netbanking · HDFC',
+    );
   });
 });

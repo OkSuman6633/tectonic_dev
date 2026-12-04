@@ -180,9 +180,21 @@ export function formatProjectReport(r: ProjectReport): string {
   ].join('\n');
 }
 
-// --- Subscription billing & card checkout (Demo simulator + PCI-SAQ-A Live PSP) -----------------
+// --- Subscription billing & multi-method checkout (Demo simulator + Razorpay Live Gateway) -----
 export type BillingMode = 'demo' | 'live';
 export type BillingCycle = 'monthly' | 'annual' | 'trial_7d';
+export type CurrencyCode = 'INR' | 'USD';
+export type PaymentMethodId = 'all' | 'card' | 'upi' | 'netbanking' | 'wallet' | 'emi' | 'paylater';
+
+export interface PaymentMethodSpec {
+  id: PaymentMethodId;
+  label: string;
+  short_label: string;
+  description: string;
+  supports_demo: boolean;
+  supports_live: boolean;
+  currencies: CurrencyCode[];
+}
 
 export interface DemoCardPreset {
   id: string;
@@ -195,15 +207,49 @@ export interface DemoCardPreset {
   description: string;
 }
 
+export interface DemoUpiPreset {
+  id: string;
+  vpa: string;
+  label: string;
+  outcome: 'succeeded' | 'requires_action' | 'declined';
+  description: string;
+}
+
+export interface BankSpec {
+  code: string;
+  name: string;
+}
+
+export interface WalletSpec {
+  id: string;
+  name: string;
+}
+
+export interface PayLaterSpec {
+  id: string;
+  name: string;
+}
+
+export interface EmiTenureSpec {
+  months: number;
+  label: string;
+  annual_rate_pct: number;
+}
+
 export interface PlanPriceSpec {
   plan_id: string;
   currency: string;
+  supported_currencies?: CurrencyCode[];
   trial_days?: number;
   verification_fee_cents?: number;
   monthly_cents: number;
   annual_cents: number;
+  inr_monthly_cents?: number;
+  inr_annual_cents?: number;
   monthly_display: string;
   annual_display: string;
+  inr_monthly_display?: string;
+  inr_annual_display?: string;
   verification_display?: string;
   billing_supported: boolean;
   contact_sales: boolean;
@@ -214,9 +260,18 @@ export interface BillingConfig {
   allow_mode_switch: boolean;
   psp_provider: string;
   psp_configured: boolean;
+  razorpay_key_id?: string;
+  razorpay_mode?: 'test' | 'live' | 'unconfigured';
+  razorpay_subscriptions_configured?: boolean;
   webhook_secret_configured: boolean;
   pci_scope: string;
+  payment_methods?: PaymentMethodSpec[];
+  netbanking_banks?: BankSpec[];
+  wallet_providers?: WalletSpec[];
+  paylater_providers?: PayLaterSpec[];
+  emi_tenures?: EmiTenureSpec[];
   demo_cards: DemoCardPreset[];
+  demo_upi_presets?: DemoUpiPreset[];
   plan_pricing: Record<string, PlanPriceSpec>;
 }
 
@@ -224,11 +279,14 @@ export interface SavedPaymentMethod {
   id: string;
   provider: string;
   mode: BillingMode;
+  method_type?: PaymentMethodId;
+  display_label?: string;
   brand: string;
   last4: string;
   exp_month: number;
   exp_year: number;
   cardholder_name: string;
+  details?: Record<string, unknown>;
   is_default: number;
   created_at: number;
 }
@@ -241,11 +299,16 @@ export interface BillingTransaction {
   currency: string;
   mode: BillingMode;
   provider: string;
-  status: 'pending' | 'requires_action' | 'succeeded' | 'declined' | 'cancelled';
+  payment_method_type?: PaymentMethodId;
+  status: 'pending' | 'requires_action' | 'succeeded' | 'declined' | 'cancelled' | 'refunded';
   failure_code?: string | null;
   failure_message?: string | null;
   card_brand?: string | null;
   card_last4?: string | null;
+  psp_order_id?: string | null;
+  psp_payment_id?: string | null;
+  psp_subscription_id?: string | null;
+  method_details?: Record<string, unknown>;
   invoice_number: string;
   created_at: number;
 }
@@ -255,18 +318,77 @@ export interface BillingHistory {
   transactions: BillingTransaction[];
 }
 
+export interface RazorpayCheckoutPayload {
+  key_id: string;
+  order_id?: string | null;
+  subscription_id?: string | null;
+  amount: number;
+  currency: CurrencyCode;
+  name: string;
+  description: string;
+  preferred_method: PaymentMethodId;
+  prefill: {
+    name?: string;
+    email?: string;
+    contact?: string;
+    method?: string;
+  };
+  notes: Record<string, string>;
+}
+
 export interface CheckoutResponse {
   status: 'succeeded' | 'requires_action' | 'declined' | 'pending' | 'psp_unconfigured';
   mode: BillingMode;
   provider?: string;
+  payment_method_type?: PaymentMethodId;
+  challenge_type?: string;
   challenge_id?: string;
   demo_otp_hint?: string;
   session_id?: string;
+  tx_id?: string;
+  already_processed?: boolean;
   message?: string;
+  razorpay?: RazorpayCheckoutPayload;
   transaction?: BillingTransaction;
   payment_method?: SavedPaymentMethod;
   plan_status?: PlanStatus;
   checkout_session_preview?: Record<string, unknown>;
+}
+
+export function isValidUpiVpa(vpa: string): boolean {
+  return /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$/.test(vpa.trim());
+}
+
+export function formatTransactionMethodLabel(tx: BillingTransaction): string {
+  const details = (tx.method_details ?? {}) as Record<string, unknown>;
+  const type = tx.payment_method_type ?? (details.method as string | undefined) ?? 'card';
+  if (type === 'upi' && typeof details.vpa_masked === 'string') {
+    return `UPI · ${details.vpa_masked}`;
+  }
+  if (type === 'netbanking') {
+    return `Netbanking · ${(details.bank_name as string) || (details.bank_code as string) || tx.card_brand || 'Bank'}`;
+  }
+  if (type === 'wallet') {
+    return `Wallet · ${(details.wallet_name as string) || (details.wallet as string) || tx.card_brand || 'Wallet'}`;
+  }
+  if (type === 'paylater') {
+    return `Pay Later · ${(details.provider_name as string) || (details.provider as string) || tx.card_brand || 'Pay Later'}`;
+  }
+  if (type === 'emi') {
+    const months = details.months ? ` ${details.months}m` : '';
+    const last4 = tx.card_last4 && tx.card_last4 !== '0000' ? ` •••• ${tx.card_last4}` : '';
+    return `EMI${months}${last4}`;
+  }
+  if (tx.card_last4 && tx.card_last4 !== '0000') {
+    return `${tx.card_brand || 'Card'} •••• ${tx.card_last4}`;
+  }
+  return tx.card_brand || type.toUpperCase();
+}
+
+export function formatSavedMethodLabel(pm: SavedPaymentMethod): string {
+  if (pm.display_label) return pm.display_label;
+  if (pm.last4 && pm.last4 !== '0000') return `${pm.brand} •••• ${pm.last4}`;
+  return pm.brand;
 }
 
 export function detectCardBrand(digits: string): string {
@@ -374,11 +496,24 @@ export function fmtMoney(cents: number, currency = 'USD'): string {
   const sym = code === 'INR' ? '₹' : '$';
   if (!cents) return `${sym}0`;
   const major = cents / 100;
+  if (code === 'INR') {
+    return Number.isInteger(major)
+      ? `${sym}${major.toLocaleString('en-IN')}`
+      : `${sym}${major.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
   return Number.isInteger(major) ? `${sym}${major}` : `${sym}${major.toFixed(2)}`;
 }
 
 export function fmtUsdCents(cents: number): string {
   return fmtMoney(cents, 'USD');
+}
+
+function extractBillingError(data: any, fallback: string): string {
+  if (!data) return fallback;
+  if (typeof data.detail === 'string') return data.detail;
+  if (data.detail && typeof data.detail.detail === 'string') return data.detail.detail;
+  if (typeof data.message === 'string') return data.message;
+  return fallback;
 }
 
 export async function getBillingConfig(): Promise<BillingConfig | null> {
@@ -403,12 +538,23 @@ export async function submitBillingCheckout(body: {
   plan_id: string;
   billing_cycle: BillingCycle;
   billing_mode: BillingMode;
-  card_token: string;
-  card_brand: string;
-  card_last4: string;
-  exp_month: number;
-  exp_year: number;
-  cardholder_name: string;
+  payment_method?: PaymentMethodId;
+  currency?: CurrencyCode;
+  card_token?: string;
+  card_brand?: string;
+  card_last4?: string;
+  exp_month?: number;
+  exp_year?: number;
+  cardholder_name?: string;
+  upi_vpa?: string;
+  bank_code?: string;
+  wallet_id?: string;
+  emi_months?: number;
+  paylater_id?: string;
+  demo_outcome?: 'succeeded' | 'requires_action' | 'declined';
+  customer_email?: string;
+  customer_phone?: string;
+  auto_renew?: boolean;
 }): Promise<CheckoutResponse> {
   const res = await fetch('/api/billing/checkout', {
     method: 'POST',
@@ -417,11 +563,7 @@ export async function submitBillingCheckout(body: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg =
-      typeof data.detail === 'string'
-        ? data.detail
-        : data.detail?.detail || data.message || `Checkout failed (${res.status})`;
-    throw new Error(msg);
+    throw new Error(extractBillingError(data, `Checkout failed (${res.status})`));
   }
   return data as CheckoutResponse;
 }
@@ -438,11 +580,93 @@ export async function confirmBilling3ds(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg =
-      typeof data.detail === 'string'
-        ? data.detail
-        : data.detail?.detail || data.message || `Verification failed (${res.status})`;
-    throw new Error(msg);
+    throw new Error(extractBillingError(data, `Verification failed (${res.status})`));
   }
   return data as CheckoutResponse;
+}
+
+export async function verifyRazorpayPayment(body: {
+  tx_id: string;
+  razorpay_payment_id: string;
+  razorpay_order_id?: string;
+  razorpay_subscription_id?: string;
+  razorpay_signature: string;
+}): Promise<CheckoutResponse> {
+  const res = await fetch('/api/billing/razorpay/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(extractBillingError(data, `Razorpay payment verification failed (${res.status})`));
+  }
+  return data as CheckoutResponse;
+}
+
+export async function cancelBillingCheckout(txId: string, reason = 'Checkout dismissed'): Promise<void> {
+  try {
+    await fetch('/api/billing/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tx_id: txId, reason }),
+    });
+  } catch {
+    /* non-blocking */
+  }
+}
+
+export async function failBillingCheckout(
+  txId: string,
+  payload: { code?: string; description?: string; reason?: string; razorpay_payment_id?: string },
+): Promise<void> {
+  try {
+    await fetch('/api/billing/fail', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tx_id: txId, ...payload }),
+    });
+  } catch {
+    /* non-blocking */
+  }
+}
+
+export async function getBillingTransaction(
+  txId: string,
+): Promise<{ transaction: BillingTransaction; plan_status: PlanStatus } | null> {
+  try {
+    const res = await fetch(`/api/billing/transaction/${encodeURIComponent(txId)}`);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+let razorpayScriptPromise: Promise<void> | null = null;
+
+export function loadRazorpayCheckoutScript(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Razorpay Checkout requires a browser environment.'));
+  }
+  if ((window as any).Razorpay) return Promise.resolve();
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+
+  razorpayScriptPromise = new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => {
+      if ((window as any).Razorpay) resolve();
+      else {
+        razorpayScriptPromise = null;
+        reject(new Error('Razorpay SDK loaded without global Razorpay constructor.'));
+      }
+    };
+    script.onerror = () => {
+      razorpayScriptPromise = null;
+      reject(new Error('Could not load Razorpay Checkout SDK (check internet / CSP / ad-blocker).'));
+    };
+    document.head.appendChild(script);
+  });
+  return razorpayScriptPromise;
 }

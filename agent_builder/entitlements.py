@@ -680,6 +680,17 @@ def public_plan(plan_id: str, chosen: bool) -> dict[str, Any]:
     monthly_cents, annual_cents, monthly_label, annual_label, checkout_ready, currency, verification_cents = _PLAN_DISPLAY_PRICES.get(
         plan_id, (0, 0, "$0", "$0", False, "USD", 0)
     )
+    inr_monthly_cents = monthly_cents if currency == "INR" else 0
+    inr_annual_cents = annual_cents if currency == "INR" else 0
+    try:
+        from . import billing
+
+        pricing = billing.get_plan_pricing().get(plan_id)
+        if pricing:
+            inr_monthly_cents = int(pricing.get("inr_monthly_cents", inr_monthly_cents))
+            inr_annual_cents = int(pricing.get("inr_annual_cents", inr_annual_cents))
+    except Exception:
+        pass
     return {
         "id": plan_id,
         "name": p["name"],
@@ -704,6 +715,8 @@ def public_plan(plan_id: str, chosen: bool) -> dict[str, Any]:
         "verification_fee_cents": verification_cents,
         "monthly_price_cents": monthly_cents,
         "annual_price_cents": annual_cents,
+        "inr_monthly_price_cents": inr_monthly_cents,
+        "inr_annual_price_cents": inr_annual_cents,
         "monthly_price_display": monthly_label,
         "annual_price_display": annual_label,
         "billing_checkout_available": checkout_ready,

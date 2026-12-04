@@ -122,7 +122,7 @@ export const PlanPicker: React.FC<{
           <div className="shrink-0 text-right">
             <div className="text-sm font-bold text-slate-100">{priceLabel}</div>
             {p.id === 'starter' && (
-              <div className="text-[9.5px] text-amber-300">₹1 card verify</div>
+              <div className="text-[9.5px] text-amber-300">₹1 verify (UPI/Card)</div>
             )}
             {cycle === 'annual' && (p.id === 'pro' || p.id === 'business') && (
               <div className="text-[9.5px] text-emerald-400">billed yearly</div>
@@ -193,17 +193,17 @@ export const PlanPicker: React.FC<{
             {expired
               ? 'Renew or Upgrade Your Plan'
               : onboarding
-                ? 'Choose Your Plan & Complete Card Verification'
+                ? 'Choose Your Plan & Complete Payment Verification'
                 : embedded
                   ? 'Change your plan'
                   : 'Choose your plan'}
           </h2>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
             {expired
-              ? 'Your Starter trial period has concluded. Upgrade via Demo or Live card checkout below to unlock your Studio.'
+              ? 'Your Starter trial period has concluded. Upgrade via Razorpay (Cards, UPI, Netbanking, Wallets, EMI, Pay Later) or Demo Simulator below.'
               : onboarding
-                ? 'Select Starter (₹0 for 7 days + refundable ₹1 card verification) or upgrade to Pro/Business to launch Tectonic Studio.'
-                : 'Pick a plan below. Pro and Business open interactive card checkout (Demo simulator by default, with a Live PSP gateway switch for review).'}
+                ? 'Select Starter (₹0 for 7 days + refundable ₹1 verification) or upgrade to Pro/Business via Razorpay or Demo Simulator.'
+                : 'Pick a plan below. Pro and Business support Razorpay (Cards, UPI, Netbanking, Wallets, EMI, Pay Later) and Demo Simulator.'}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">

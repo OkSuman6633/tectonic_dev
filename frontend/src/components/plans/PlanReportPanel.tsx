@@ -4,6 +4,8 @@ import {
   fmtBytes,
   fmtMoney,
   fmtTokens,
+  formatSavedMethodLabel,
+  formatTransactionMethodLabel,
   getBillingHistory,
   getPlanReport,
   type AccountReport,
@@ -154,14 +156,20 @@ export const PlanReportPanel: React.FC = () => {
             {history.payment_methods[0] && (
               <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-200">
                 <CreditCard className="h-3.5 w-3.5 text-sky-400" />
-                <span>
-                  {history.payment_methods[0].brand} •••• {history.payment_methods[0].last4}
-                </span>
-                <span className="text-slate-400">
-                  Exp {String(history.payment_methods[0].exp_month).padStart(2, '0')}/
-                  {String(history.payment_methods[0].exp_year).slice(-2)}
-                </span>
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.2 font-mono text-[9.5px] uppercase text-amber-300">
+                <span>{formatSavedMethodLabel(history.payment_methods[0])}</span>
+                {(!history.payment_methods[0].method_type || history.payment_methods[0].method_type === 'card') && (
+                  <span className="text-slate-400">
+                    Exp {String(history.payment_methods[0].exp_month).padStart(2, '0')}/
+                    {String(history.payment_methods[0].exp_year).slice(-2)}
+                  </span>
+                )}
+                <span
+                  className={`rounded px-1.5 py-0.2 font-mono text-[9.5px] uppercase ${
+                    history.payment_methods[0].mode === 'live'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-300'
+                  }`}
+                >
                   {history.payment_methods[0].mode}
                 </span>
               </div>
@@ -175,7 +183,7 @@ export const PlanReportPanel: React.FC = () => {
                   <tr>
                     <th className="px-3 py-2">Invoice</th>
                     <th className="px-3 py-2">Plan</th>
-                    <th className="px-3 py-2">Card</th>
+                    <th className="px-3 py-2">Method</th>
                     <th className="px-3 py-2 text-right">Amount</th>
                     <th className="px-3 py-2">Status</th>
                   </tr>
@@ -187,9 +195,7 @@ export const PlanReportPanel: React.FC = () => {
                       <td className="px-3 py-2 capitalize">
                         {tx.plan_id} · <span className="text-slate-400">{tx.billing_cycle}</span>
                       </td>
-                      <td className="px-3 py-2">
-                        {tx.card_brand || 'Card'} •••• {tx.card_last4 || '—'}
-                      </td>
+                      <td className="px-3 py-2">{formatTransactionMethodLabel(tx)}</td>
                       <td className="px-3 py-2 text-right font-mono">{fmtMoney(tx.amount_cents, tx.currency)}</td>
                       <td className="px-3 py-2">
                         <span

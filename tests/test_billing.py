@@ -26,6 +26,10 @@ def isolated_billing_env(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "_secret_cache", None)
     monkeypatch.setattr(auth, "_failures", {})
     monkeypatch.delenv("TECTONIC_ENV", raising=False)
+    monkeypatch.delenv("TECTONIC_PSP_PROVIDER", raising=False)
+    monkeypatch.delenv("RAZORPAY_KEY_ID", raising=False)
+    monkeypatch.delenv("RAZORPAY_KEY_SECRET", raising=False)
+    monkeypatch.delenv("RAZORPAY_WEBHOOK_SECRET", raising=False)
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     monkeypatch.delenv("TECTONIC_PSP_SECRET_KEY", raising=False)
     monkeypatch.delenv("STRIPE_WEBHOOK_SECRET", raising=False)
@@ -269,3 +273,360 @@ def test_expired_starter_user_can_checkout_via_http(isolated_billing_env):
     assert body["status"] == "succeeded"
     assert body["plan_status"]["effective_plan_id"] == "pro"
     assert body["plan_status"]["is_expired"] is False
+
+
+def test_demo_all_payment_methods_upi_netbanking_wallet_emi_paylater(isolated_billing_env):
+    reg = auth.register("multi_method_user", "StrongPass123!", email="multi@example.com")
+    uid = reg["id"]
+
+    # 1. UPI Collect Challenge -> Approve
+    upi_step = billing.process_checkout(
+        uid,
+        {
+            "plan_id": "starter",
+            "billing_cycle": "trial_7d",
+            "billing_mode": "demo",
+            "payment_method": "upi",
+            "upi_vpa": "collect@razorpay",
+        },
+    )
+    assert upi_step["status"] == "requires_action"
+    assert upi_step["challenge_type"] == "upi_collect"
+    assert upi_step["transaction"]["currency"] == "INR"
+    assert upi_step["transaction"]["amount_cents"] == 100
+    upi_done = billing.confirm_demo_3ds(uid, {"challenge_id": upi_step["challenge_id"], "action": "approve", "otp": "123456"})
+    assert upi_done["status"] == "succeeded"
+    assert upi_done["plan_status"]["billing_verified"] is True
+
+    # 2. UPI Decline
+    with pytest.raises(billing.BillingError) as upi_fail:
+        billing.process_checkout(
+            uid,
+            {
+                "plan_id": "pro",
+                "billing_cycle": "monthly",
+                "billing_mode": "demo",
+                "payment_method": "upi",
+                "currency": "INR",
+                "upi_vpa": "fail@razorpay",
+            },
+        )
+    assert upi_fail.value.code == "CARD_DECLINED"
+
+    # 3. Netbanking Pass (INR)
+    nb_done = billing.process_checkout(
+        uid,
+        {
+            "plan_id": "pro",
+            "billing_cycle": "monthly",
+            "billing_mode": "demo",
+            "payment_method": "netbanking",
+            "currency": "INR",
+            "bank_code": "HDFC",
+            "demo_outcome": "succeeded",
+        },
+    )
+    assert nb_done["status"] == "succeeded"
+    assert nb_done["transaction"]["payment_method_type"] == "netbanking"
+    assert nb_done["transaction"]["currency"] == "INR"
+    assert entitlements.get_plan_id(uid) == "pro"
+
+    # 4. Wallet Pass (INR)
+    wal_done = billing.process_checkout(
+        uid,
+        {
+            "plan_id": "business",
+            "billing_cycle": "monthly",
+            "billing_mode": "demo",
+            "payment_method": "wallet",
+            "currency": "INR",
+            "wallet_id": "paytm",
+            "demo_outcome": "succeeded",
+        },
+    )
+    assert wal_done["status"] == "succeeded"
+    assert wal_done["transaction"]["payment_method_type"] == "wallet"
+    assert entitlements.get_plan_id(uid) == "business"
+
+    # 5. EMI Pass (INR)
+    emi_done = billing.process_checkout(
+        uid,
+        {
+            "plan_id": "business",
+            "billing_cycle": "annual",
+            "billing_mode": "demo",
+            "payment_method": "emi",
+            "currency": "INR",
+            "emi_months": 6,
+            "demo_outcome": "succeeded",
+        },
+    )
+    assert emi_done["status"] == "succeeded"
+    assert emi_done["transaction"]["payment_method_type"] == "emi"
+    assert emi_done["transaction"]["method_details"]["months"] == 6
+
+    # 6. Pay Later Pass (INR)
+    pl_done = billing.process_checkout(
+        uid,
+        {
+            "plan_id": "pro",
+            "billing_cycle": "monthly",
+            "billing_mode": "demo",
+            "payment_method": "paylater",
+            "currency": "INR",
+            "paylater_id": "simpl",
+            "demo_outcome": "succeeded",
+        },
+    )
+    assert pl_done["status"] == "succeeded"
+    assert pl_done["transaction"]["payment_method_type"] == "paylater"
+
+    # INR-only methods reject USD
+    with pytest.raises(billing.BillingError) as curr_exc:
+        billing.process_checkout(
+            uid,
+            {
+                "plan_id": "pro",
+                "billing_cycle": "monthly",
+                "billing_mode": "demo",
+                "payment_method": "upi",
+                "currency": "USD",
+                "upi_vpa": "success@razorpay",
+            },
+        )
+    assert curr_exc.value.code == "INR_REQUIRED_FOR_METHOD"
+
+
+def test_razorpay_full_order_verify_capture_and_idempotent_webhook(isolated_billing_env, monkeypatch):
+    monkeypatch.setenv("TECTONIC_BILLING_MODE", "live")
+    monkeypatch.setenv("TECTONIC_PSP_PROVIDER", "razorpay")
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_1234567890")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "rzp_secret_abcdef123456")
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "rzp_whsec_987654321")
+
+    reg = auth.register("rzp_customer", "StrongPass123!", email="rzp@example.com")
+    uid = reg["id"]
+
+    rzp_calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_razorpay_request(method: str, path: str, json_body: dict | None = None):
+        rzp_calls.append((method, path, json_body))
+        if method == "POST" and path == "/orders":
+            return {
+                "id": "order_RzpTest001",
+                "amount": json_body["amount"],
+                "currency": json_body["currency"],
+                "status": "created",
+            }
+        if method == "GET" and path == "/payments/pay_RzpTest001":
+            return {
+                "id": "pay_RzpTest001",
+                "order_id": "order_RzpTest001",
+                "amount": 249900,
+                "currency": "INR",
+                "status": "authorized",
+                "method": "upi",
+                "vpa": "partha@okaxis",
+            }
+        if method == "POST" and path == "/payments/pay_RzpTest001/capture":
+            return {
+                "id": "pay_RzpTest001",
+                "order_id": "order_RzpTest001",
+                "amount": 249900,
+                "currency": "INR",
+                "status": "captured",
+                "method": "upi",
+                "vpa": "partha@okaxis",
+            }
+        raise AssertionError(f"Unexpected Razorpay call: {method} {path}")
+
+    monkeypatch.setattr(billing, "_razorpay_request", fake_razorpay_request)
+
+    app = FastAPI()
+    app.include_router(studio_api.router)
+    app.add_middleware(auth.AuthMiddleware, list_apps=lambda: [])
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {auth.issue_token(reg)}"}
+
+    # 1. Initialize Razorpay Order via HTTP
+    init_res = client.post(
+        "/api/billing/checkout",
+        headers=headers,
+        json={
+            "plan_id": "pro",
+            "billing_cycle": "monthly",
+            "billing_mode": "live",
+            "payment_method": "upi",
+            "currency": "INR",
+            "customer_email": "rzp@example.com",
+        },
+    )
+    assert init_res.status_code == 200
+    init_body = init_res.json()
+    assert init_body["status"] == "pending"
+    assert init_body["provider"] == "razorpay"
+    assert init_body["razorpay"]["order_id"] == "order_RzpTest001"
+    assert init_body["razorpay"]["amount"] == 249900
+    assert init_body["razorpay"]["currency"] == "INR"
+    tx_id = init_body["tx_id"]
+
+    # 2. Tampered signature is rejected
+    bad_sig_res = client.post(
+        "/api/billing/razorpay/verify",
+        headers=headers,
+        json={
+            "tx_id": tx_id,
+            "razorpay_order_id": "order_RzpTest001",
+            "razorpay_payment_id": "pay_RzpTest001",
+            "razorpay_signature": "bad_signature",
+        },
+    )
+    assert bad_sig_res.status_code == 401
+    assert entitlements.get_plan_id(uid) == "starter"
+
+    # 3. Valid Razorpay HMAC signature captures payment and activates plan
+    valid_sig = hmac.new(
+        b"rzp_secret_abcdef123456",
+        b"order_RzpTest001|pay_RzpTest001",
+        hashlib.sha256,
+    ).hexdigest()
+
+    verify_res = client.post(
+        "/api/billing/razorpay/verify",
+        headers=headers,
+        json={
+            "tx_id": tx_id,
+            "razorpay_order_id": "order_RzpTest001",
+            "razorpay_payment_id": "pay_RzpTest001",
+            "razorpay_signature": valid_sig,
+        },
+    )
+    assert verify_res.status_code == 200
+    verify_body = verify_res.json()
+    assert verify_body["status"] == "succeeded"
+    assert verify_body["payment_method"]["method_type"] == "upi"
+    assert "okaxis" in verify_body["payment_method"]["display_label"]
+    assert entitlements.get_plan_id(uid) == "pro"
+    sub_after_verify = SubscriptionRepository.get_by_user_id(uid)
+
+    # 4. Concurrent/subsequent Razorpay webhook is idempotent and does not double-extend expiry
+    wh_payload = json.dumps(
+        {
+            "entity": "event",
+            "event": "payment.captured",
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": "pay_RzpTest001",
+                        "order_id": "order_RzpTest001",
+                        "amount": 249900,
+                        "currency": "INR",
+                        "status": "captured",
+                        "method": "upi",
+                        "vpa": "partha@okaxis",
+                        "notes": {"tx_id": tx_id, "user_id": uid, "plan_id": "pro"},
+                    }
+                }
+            },
+        }
+    ).encode("utf-8")
+    wh_sig = hmac.new(b"rzp_whsec_987654321", wh_payload, hashlib.sha256).hexdigest()
+    wh_res = client.post(
+        "/api/billing/webhook",
+        content=wh_payload,
+        headers={
+            "X-Razorpay-Signature": wh_sig,
+            "X-Razorpay-Event-Id": "evt_rzp_001",
+            "Content-Type": "application/json",
+        },
+    )
+    assert wh_res.status_code == 200
+    assert wh_res.json()["activated"] is False  # already activated by /verify
+    sub_after_wh = SubscriptionRepository.get_by_user_id(uid)
+    assert sub_after_wh["expires_at"] == sub_after_verify["expires_at"]
+
+    # Replay with same X-Razorpay-Event-Id is deduplicated
+    replay_res = client.post(
+        "/api/billing/webhook",
+        content=wh_payload,
+        headers={
+            "X-Razorpay-Signature": wh_sig,
+            "X-Razorpay-Event-Id": "evt_rzp_001",
+            "Content-Type": "application/json",
+        },
+    )
+    assert replay_res.status_code == 200
+    assert replay_res.json()["duplicate"] is True
+
+    # Cancel cannot overwrite an already-succeeded transaction
+    cancel_res = client.post("/api/billing/cancel", headers=headers, json={"tx_id": tx_id})
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "succeeded"
+
+
+def test_razorpay_async_webhook_activates_when_browser_closed(isolated_billing_env, monkeypatch):
+    monkeypatch.setenv("TECTONIC_BILLING_MODE", "live")
+    monkeypatch.setenv("TECTONIC_PSP_PROVIDER", "razorpay")
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_async")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "rzp_secret_async")
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "rzp_whsec_async")
+
+    reg = auth.register("async_rzp_user", "StrongPass123!", email="async@example.com")
+    uid = reg["id"]
+
+    monkeypatch.setattr(
+        billing,
+        "_razorpay_request",
+        lambda method, path, json_body=None: {
+            "id": "order_Async001",
+            "amount": json_body["amount"],
+            "currency": json_body["currency"],
+            "status": "created",
+        },
+    )
+
+    init_res = billing.process_checkout(
+        uid,
+        {
+            "plan_id": "business",
+            "billing_cycle": "annual",
+            "billing_mode": "live",
+            "payment_method": "netbanking",
+            "currency": "INR",
+        },
+    )
+    tx_id = init_res["tx_id"]
+    assert entitlements.get_plan_id(uid) == "starter"
+
+    wh_payload = json.dumps(
+        {
+            "event": "order.paid",
+            "payload": {
+                "order": {
+                    "entity": {
+                        "id": "order_Async001",
+                        "notes": {"tx_id": tx_id, "user_id": uid, "plan_id": "business"},
+                    }
+                },
+                "payment": {
+                    "entity": {
+                        "id": "pay_Async001",
+                        "order_id": "order_Async001",
+                        "amount": 8159900,
+                        "currency": "INR",
+                        "status": "captured",
+                        "method": "netbanking",
+                        "bank": "ICIC",
+                    }
+                },
+            },
+        }
+    ).encode("utf-8")
+    wh_sig = hmac.new(b"rzp_whsec_async", wh_payload, hashlib.sha256).hexdigest()
+
+    wh_out = billing.handle_webhook(wh_payload, wh_sig, event_id_header="evt_async_001")
+    assert wh_out["activated"] is True
+    assert entitlements.get_plan_id(uid) == "business"
+    status_out = billing.get_transaction_status(uid, tx_id)
+    assert status_out["transaction"]["status"] == "succeeded"
+    assert status_out["transaction"]["payment_method_type"] == "netbanking"

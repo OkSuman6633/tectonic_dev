@@ -215,7 +215,7 @@ async def billing_checkout(body: dict = Body(...)):
 
 @router.post("/api/billing/confirm-3ds")
 async def billing_confirm_3ds(body: dict = Body(...)):
-    """Complete a simulated 3D-Secure / OTP bank authentication step."""
+    """Complete a simulated 3D-Secure / UPI Collect / Bank OTP authentication step."""
     uid = current_user() or ("local" if not auth_enabled() else None)
     if not uid:
         raise HTTPException(401, "Signed-in user context required")
@@ -225,17 +225,66 @@ async def billing_confirm_3ds(body: dict = Body(...)):
         raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
 
 
+@router.post("/api/billing/razorpay/verify")
+async def billing_razorpay_verify(body: dict = Body(...)):
+    """Verify Razorpay Checkout HMAC signature + server-side payment status and activate subscription."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.verify_razorpay_payment(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/cancel")
+async def billing_cancel(body: dict = Body(...)):
+    """Mark a pending checkout transaction as cancelled when the user dismisses Razorpay Checkout."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.cancel_pending_checkout(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/fail")
+async def billing_fail(body: dict = Body(...)):
+    """Record a failed payment attempt returned by Razorpay Checkout."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.record_checkout_failure(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.get("/api/billing/transaction/{tx_id}")
+async def billing_transaction_status(tx_id: str):
+    """Poll status of a pending checkout transaction (e.g. settled via async Razorpay webhook)."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.get_transaction_status(uid, tx_id)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
 @router.post("/api/billing/webhook")
 async def billing_webhook(request: Request):
-    """HMAC-SHA256 verified, replay-safe payment gateway webhook handler."""
+    """HMAC-SHA256 verified, replay-safe Razorpay / PSP webhook handler."""
     raw_body = await request.body()
     sig = (
-        request.headers.get("stripe-signature")
-        or request.headers.get("x-razorpay-signature")
+        request.headers.get("x-razorpay-signature")
+        or request.headers.get("stripe-signature")
         or request.headers.get("x-tectonic-signature")
     )
+    event_id_header = request.headers.get("x-razorpay-event-id")
     try:
-        return billing.handle_webhook(raw_body, sig)
+        return billing.handle_webhook(raw_body, sig, event_id_header=event_id_header)
     except billing.BillingError as exc:
         raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
 
