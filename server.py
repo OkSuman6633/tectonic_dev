@@ -244,7 +244,7 @@ if FRONTEND_DIR.exists():
     # Serve static assets (JS, CSS, images)
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIR / "assets")), name="static-assets")
     
-    _API_PREFIXES = ("api", "auth", "health", "healthz", "modules", "directory", "studio", "connectors", "media",
+    _API_PREFIXES = ("api", "v1", "auth", "health", "healthz", "modules", "directory", "studio", "connectors", "media",
                      "run", "apps", "list-apps", "ws")
 
     # Serve other static files from frontend dist

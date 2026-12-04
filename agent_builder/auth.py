@@ -347,23 +347,28 @@ def _hydrate_user_from_claims(claims: dict[str, Any]) -> dict | None:
 
 
 # --- request gate ---------------------------------------------------------------------------------
-# Paths that need a signed-in user; everything else is the public SPA, its assets and /auth/*.
+# Paths that need a signed-in user or API key; everything else is public SPA, /auth/*, /v1/docs, or password-gated key minting.
 _PROTECTED = (
+    "/v1/",
     "/api/", "/modules", "/directory", "/studio", "/connectors", "/media/",
     "/run", "/apps/", "/list-apps", "/ws/", "/auth/me",
     "/dev-ui", "/debug", "/builder", "/agent-identity", "/eval", "/version",
 )
+_PUBLIC_V1_DOCS = ("/v1/docs", "/v1/redoc", "/v1/openapi.json")
+_PASSWORD_KEY_MINT_PATHS = ("/v1/keys", "/api/keys")
 _ADK_PREFIXES = (
     "/run", "/apps/", "/list-apps", "/dev-ui", "/debug", "/builder",
     "/agent-identity", "/eval", "/version",
 )
 _SESSION_PATH = re.compile(r"^/apps/([^/]+)/users/([^/]+)(/.*)?$")
 _APP_INFO_PATH = re.compile(r"^/apps/([^/]+)/app-info$")
+_KEY_ROTATE_PATH = re.compile(r"^/(?:v1|api)/keys/[^/]+/rotate$")
 
 # Routes permitted even when the account's subscription is expired (so the user can view & choose a plan)
 _EXPIRED_ALLOWED_PATHS = (
     "/api/plans", "/api/plan", "/auth/me", "/auth/config",
     "/api/env", "/health", "/healthz", "/api/web-search",
+    "/v1/plans", "/v1/plan", "/v1/me", "/v1/keys", "/api/keys",
 )
 
 
@@ -377,26 +382,63 @@ def may_use_app(app_name: str, user_id: str) -> bool:
 
 
 def _token_from(scope: dict) -> str | None:
-    for name, value in scope.get("headers") or []:
-        if name == b"authorization" and value.lower().startswith(b"bearer "):
-            return value[7:].decode("latin-1").strip()
+    headers = {k.lower(): v for k, v in (scope.get("headers") or [])}
+    auth_val = headers.get(b"authorization", b"")
+    if auth_val.lower().startswith(b"bearer "):
+        return auth_val[7:].decode("latin-1").strip()
+    for header_name in (b"x-api-key", b"x-goog-api-key"):
+        raw = headers.get(header_name)
+        if raw:
+            val = raw.decode("latin-1").strip()
+            if val:
+                return val
     query = (scope.get("query_string") or b"").decode("latin-1")
-    match = re.search(r"(?:^|&)token=([^&]+)", query)
+    match = re.search(r"(?:^|&)(?:token|api_key)=([^&]+)", query)
     return match.group(1) if match else None
 
 
-async def _send_json(send, status: int, payload: dict) -> None:
-    body = json.dumps(payload).encode()
-    await send(
-        {
-            "type": "http.response.start",
-            "status": status,
-            "headers": [
-                (b"content-type", b"application/json"),
-                (b"content-length", str(len(body)).encode()),
-            ],
+def _client_ip(scope: dict) -> str | None:
+    for k, v in scope.get("headers") or []:
+        if k.lower() == b"x-forwarded-for" and v:
+            return v.decode("latin-1").split(",")[0].strip()
+    client = scope.get("client")
+    return str(client[0]) if client and len(client) >= 1 else None
+
+
+async def _send_json(
+    send,
+    status: int,
+    payload: Any,
+    *,
+    path: str = "",
+    request_id: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+    error_type: str = "invalid_request_error",
+    error_code: str | None = None,
+) -> None:
+    if path.startswith("/v1/") and isinstance(payload, dict) and status >= 400 and "error" not in payload:
+        msg = str(payload.get("detail") or payload.get("message") or "Request failed")
+        payload = {
+            **payload,
+            "error": {
+                "message": msg,
+                "type": error_type,
+                "code": error_code or payload.get("code") or f"http_{status}",
+                "param": None,
+            },
+            **({"request_id": request_id} if request_id else {}),
         }
-    )
+    body = json.dumps(payload).encode()
+    hdrs: list[tuple[bytes, bytes]] = [
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode()),
+    ]
+    if request_id:
+        hdrs.append((b"x-request-id", request_id.encode("latin-1")))
+    if extra_headers:
+        for k, v in extra_headers.items():
+            hdrs.append((k.lower().encode("latin-1"), str(v).encode("latin-1")))
+    await send({"type": "http.response.start", "status": status, "headers": hdrs})
     await send({"type": "http.response.body", "body": body})
 
 
@@ -412,10 +454,15 @@ async def _read_body(receive) -> bytes:
     return b"".join(chunks)
 
 
-class AuthMiddleware:
-    """Authenticates API calls and confines each one to the caller's workspace.
+def _is_password_gated_key_action(method: str, path: str) -> bool:
+    if method != "POST":
+        return False
+    return path in _PASSWORD_KEY_MINT_PATHS or bool(_KEY_ROTATE_PATH.match(path))
 
-    Enforces 7-day Starter subscription expiration across all protected execution endpoints.
+
+class AuthMiddleware:
+    """Authenticates API calls (JWT session tokens or ``tec_live_`` API keys) and confines each call
+    to the caller's workspace, plan entitlements, key scopes, allowed agents, and RPM rate limits.
     """
 
     def __init__(self, app, list_apps) -> None:
@@ -426,21 +473,101 @@ class AuthMiddleware:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         path = scope.get("path", "")
+        method = str(scope.get("method") or "GET").upper()
         if not path.startswith(_PROTECTED):
             return await self.app(scope, receive, send)
-        if scope["type"] == "http" and scope.get("method") == "OPTIONS":
+        if scope["type"] == "http" and method == "OPTIONS":
+            return await self.app(scope, receive, send)
+        if scope["type"] == "http" and any(path == d or path.startswith(d + "/") for d in _PUBLIC_V1_DOCS):
             return await self.app(scope, receive, send)
 
-        claims = verify_token_claims(_token_from(scope))
-        user_id = (claims.get("u") or claims.get("sub")) if claims else None
-        user_rec = get_user(user_id) if user_id else None
-        if user_rec is None and claims is not None:
-            user_rec = _hydrate_user_from_claims(claims)
-        if user_id is None or user_rec is None:
-            if scope["type"] == "websocket":
-                await receive()
-                return await send({"type": "websocket.close", "code": 4401})
-            return await _send_json(send, 401, {"detail": "Sign in required"})
+        request_id = f"req_{secrets.token_hex(8)}"
+        token = _token_from(scope)
+
+        # Password-gated key generation/rotation may be called headlessly without a pre-existing token.
+        if token is None and scope["type"] == "http" and _is_password_gated_key_action(method, path):
+            return await self.app(scope, receive, send)
+
+        from . import api_keys
+        from .db import ApiUsageRepository
+
+        key_record: dict[str, Any] | None = None
+        rl_headers: dict[str, str] = {}
+        user_id: str | None = None
+        user_rec: dict[str, Any] | None = None
+
+        if api_keys.is_api_key(token):
+            key_record = api_keys.authenticate_key(token)
+            if key_record is not None:
+                user_id = key_record["user_id"]
+                user_rec = get_user(user_id)
+            if key_record is None or user_id is None or user_rec is None:
+                if scope["type"] == "websocket":
+                    await receive()
+                    return await send({"type": "websocket.close", "code": 4401})
+                return await _send_json(
+                    send,
+                    401,
+                    {"detail": "Invalid, expired, or revoked API key"},
+                    path=path,
+                    request_id=request_id,
+                    error_type="authentication_error",
+                    error_code="invalid_api_key",
+                )
+
+            req_scope = api_keys.required_scope_for(method, path)
+            if not api_keys.has_scope(key_record, req_scope):
+                if scope["type"] == "websocket":
+                    await receive()
+                    return await send({"type": "websocket.close", "code": 4403})
+                return await _send_json(
+                    send,
+                    403,
+                    {
+                        "code": "INSUFFICIENT_SCOPE",
+                        "detail": f"API key lacks required scope '{req_scope}'.",
+                        "required_scope": req_scope,
+                    },
+                    path=path,
+                    request_id=request_id,
+                    error_type="permission_error",
+                    error_code="insufficient_scope",
+                )
+
+            allowed, rl_headers, _retry_after = api_keys.check_rate_limit(key_record)
+            if not allowed:
+                if scope["type"] == "websocket":
+                    await receive()
+                    return await send({"type": "websocket.close", "code": 4429})
+                return await _send_json(
+                    send,
+                    429,
+                    {"code": "RATE_LIMIT_EXCEEDED", "detail": "API key rate limit exceeded. Please retry later."},
+                    path=path,
+                    request_id=request_id,
+                    extra_headers=rl_headers,
+                    error_type="rate_limit_error",
+                    error_code="rate_limit_exceeded",
+                )
+        else:
+            claims = verify_token_claims(token)
+            user_id = (claims.get("u") or claims.get("sub")) if claims else None
+            user_rec = get_user(user_id) if user_id else None
+            if user_rec is None and claims is not None:
+                user_rec = _hydrate_user_from_claims(claims)
+            if user_id is None or user_rec is None:
+                if scope["type"] == "websocket":
+                    await receive()
+                    return await send({"type": "websocket.close", "code": 4401})
+                return await _send_json(
+                    send,
+                    401,
+                    {"detail": "Sign in required"},
+                    path=path,
+                    request_id=request_id,
+                    error_type="authentication_error",
+                    error_code="authentication_required",
+                )
 
         # Check subscription expiration
         sub = SubscriptionRepository.get_by_user_id(user_id)
@@ -469,50 +596,101 @@ class AuthMiddleware:
                             "plan_id": sub.get("plan_id", "starter"),
                             "expires_at": sub.get("expires_at"),
                         },
+                        path=path,
+                        request_id=request_id,
+                        extra_headers=rl_headers,
+                        error_type="permission_error",
+                        error_code="plan_expired",
                     )
 
         if path.startswith(_ADK_PREFIXES) and not _adk_allowed(path):
-            return await _send_json(send, 404, {"detail": "Not found"})
+            return await _send_json(send, 404, {"detail": "Not found"}, path=path, request_id=request_id)
 
-        with as_user(user_id):
-            if path == "/list-apps":
-                return await _send_json(send, 200, [BUILDER_APP, *self.list_apps()])
+        started_ms = time.perf_counter() * 1000.0
+        resp_status = 200
+        injected_headers = {**rl_headers, "x-request-id": request_id}
 
-            match = _SESSION_PATH.match(path) or _APP_INFO_PATH.match(path)
-            if match:
-                app_name = match.group(1)
-                if not may_use_app(app_name, user_id) or "/trigger/" in path:
-                    return await _send_json(send, 403, {"detail": "Not your agent"})
-                if _SESSION_PATH.match(path) and match.group(2) != user_id:
-                    new_path = f"/apps/{app_name}/users/{user_id}{match.group(3) or ''}"
-                    scope = {**scope, "path": new_path, "raw_path": new_path.encode()}
+        async def _wrapped_send(message):
+            nonlocal resp_status
+            if message["type"] == "http.response.start":
+                resp_status = int(message.get("status", 200))
+                existing = [(k, v) for k, v in (message.get("headers") or [])]
+                existing_names = {k.lower() for k, _ in existing}
+                for hk, hv in injected_headers.items():
+                    if hk.lower().encode("latin-1") not in existing_names:
+                        existing.append((hk.lower().encode("latin-1"), str(hv).encode("latin-1")))
+                message = {**message, "headers": existing}
+            await send(message)
 
-            if path in ("/run", "/run_sse") and scope.get("method") == "POST":
-                raw = await _read_body(receive)
+        try:
+            with as_user(user_id), api_keys.as_api_key(key_record):
+                if path == "/list-apps":
+                    return await _send_json(
+                        _wrapped_send, 200, [BUILDER_APP, *self.list_apps()], path=path, request_id=request_id
+                    )
+
+                match = _SESSION_PATH.match(path) or _APP_INFO_PATH.match(path)
+                if match:
+                    app_name = match.group(1)
+                    if (
+                        not may_use_app(app_name, user_id)
+                        or "/trigger/" in path
+                        or (key_record is not None and not api_keys.is_agent_allowed(key_record, app_name))
+                    ):
+                        return await _send_json(
+                            _wrapped_send, 403, {"detail": "Not your agent"}, path=path, request_id=request_id
+                        )
+                    if _SESSION_PATH.match(path) and match.group(2) != user_id:
+                        new_path = f"/apps/{app_name}/users/{user_id}{match.group(3) or ''}"
+                        scope = {**scope, "path": new_path, "raw_path": new_path.encode()}
+
+                if path in ("/run", "/run_sse") and method == "POST":
+                    raw = await _read_body(receive)
+                    try:
+                        payload: Any = json.loads(raw or b"{}")
+                    except ValueError:
+                        return await _send_json(
+                            _wrapped_send, 400, {"detail": "Invalid JSON body"}, path=path, request_id=request_id
+                        )
+                    app_name = str(payload.get("appName") or payload.get("app_name") or "")
+                    if not may_use_app(app_name, user_id) or (
+                        key_record is not None and not api_keys.is_agent_allowed(key_record, app_name)
+                    ):
+                        return await _send_json(
+                            _wrapped_send, 403, {"detail": "Not your agent"}, path=path, request_id=request_id
+                        )
+                    for key in ("userId", "user_id"):
+                        if key in payload:
+                            payload[key] = user_id
+                    if "userId" not in payload and "user_id" not in payload:
+                        payload["userId"] = user_id
+                    body = json.dumps(payload).encode()
+                    headers = [(k, v) for k, v in scope.get("headers") or [] if k != b"content-length"]
+                    scope = {**scope, "headers": [*headers, (b"content-length", str(len(body)).encode())]}
+                    sent = False
+
+                    async def replay():
+                        nonlocal sent
+                        if not sent:
+                            sent = True
+                            return {"type": "http.request", "body": body, "more_body": False}
+                        return await receive()
+
+                    return await self.app(scope, replay, _wrapped_send)
+
+                return await self.app(scope, receive, _wrapped_send)
+        finally:
+            if key_record is not None and scope["type"] == "http":
                 try:
-                    payload: Any = json.loads(raw or b"{}")
-                except ValueError:
-                    return await _send_json(send, 400, {"detail": "Invalid JSON body"})
-                app_name = str(payload.get("appName") or payload.get("app_name") or "")
-                if not may_use_app(app_name, user_id):
-                    return await _send_json(send, 403, {"detail": "Not your agent"})
-                for key in ("userId", "user_id"):
-                    if key in payload:
-                        payload[key] = user_id
-                if "userId" not in payload and "user_id" not in payload:
-                    payload["userId"] = user_id
-                body = json.dumps(payload).encode()
-                headers = [(k, v) for k, v in scope.get("headers") or [] if k != b"content-length"]
-                scope = {**scope, "headers": [*headers, (b"content-length", str(len(body)).encode())]}
-                sent = False
-
-                async def replay():
-                    nonlocal sent
-                    if not sent:
-                        sent = True
-                        return {"type": "http.request", "body": body, "more_body": False}
-                    return await receive()
-
-                return await self.app(scope, replay, send)
-
-            return await self.app(scope, receive, send)
+                    elapsed = max(0.0, time.perf_counter() * 1000.0 - started_ms)
+                    ApiUsageRepository.record(
+                        key_id=key_record["id"],
+                        user_id=user_id,
+                        method=method,
+                        path=path,
+                        status_code=resp_status,
+                        latency_ms=elapsed,
+                        ip=_client_ip(scope),
+                    )
+                except Exception:
+                    pass

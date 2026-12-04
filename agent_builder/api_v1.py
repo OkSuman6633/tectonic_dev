@@ -1,0 +1,710 @@
+"""Developer-grade OpenAI-compatible and full-Tectonic REST/SSE API (``/v1/*``) + Key Management routes.
+
+Exposes every Tectonic capability behind ``tec_live_`` API keys (or Studio session tokens):
+* Key management (``/v1/keys``, ``/api/keys``) with mandatory user ID/username + password checks on create/rotate
+* OpenAI-SDK-compatible ``GET /v1/models`` & ``POST /v1/chat/completions`` (JSON + SSE streaming)
+* Full agent directory, run, build, file R/W, env, AI code editing, undo, delete, and abort
+* Direct invocation & inspection of every ``tectonic_runtime`` module
+* External connectors, image generation & media downloads, web search
+* Conversations & 3D telemetry snapshots, plans, model settings, and interactive ``/v1/docs``
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import time
+from typing import Any
+
+from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from . import api_keys, directory, editor, entitlements, studio_api
+from .db import ApiUsageRepository, ConversationRepository
+from .workspace import adk_user, current_user, output_dir
+
+v1_router = APIRouter(prefix="/v1", tags=["v1"])
+keys_compat_router = APIRouter(prefix="/api", tags=["api-keys"])
+
+
+def _actor_user_id() -> str | None:
+    return current_user() if studio_api.auth_enabled() else None
+
+
+def _require_key_owner() -> str:
+    uid = _actor_user_id()
+    if uid:
+        return uid
+    if not studio_api.auth_enabled():
+        return "local"
+    raise HTTPException(401, "Sign in or API key required")
+
+
+def _extract_prompt_and_history(messages: Any) -> str:
+    """Turn OpenAI-style ``messages`` into a clear prompt for Tectonic agents."""
+    if not isinstance(messages, list) or not messages:
+        raise HTTPException(400, "messages must be a non-empty list")
+
+    system_notes: list[str] = []
+    turns: list[str] = []
+    latest_user = ""
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role") or "user").strip().lower()
+        raw_content = msg.get("content")
+        if isinstance(raw_content, list):
+            text = "\n".join(
+                str(part.get("text") or "")
+                for part in raw_content
+                if isinstance(part, dict) and part.get("type") == "text"
+            ).strip()
+        else:
+            text = str(raw_content or "").strip()
+        if not text:
+            continue
+        if role == "system":
+            system_notes.append(text)
+        elif role == "user":
+            latest_user = text
+            turns.append(f"User: {text}")
+        else:
+            turns.append(f"{role.capitalize()}: {text}")
+
+    if not latest_user and not turns:
+        raise HTTPException(400, "No text message found in messages")
+
+    # Single-turn user prompt passes directly so downstream agents handle natural commands cleanly.
+    if len(turns) == 1 and not system_notes:
+        return latest_user
+
+    parts: list[str] = []
+    if system_notes:
+        parts.append("System instructions:\n" + "\n".join(system_notes))
+    if len(turns) > 1:
+        parts.append("Conversation context:\n" + "\n".join(turns[:-1]))
+    parts.append(latest_user or turns[-1])
+    return "\n\n".join(parts)
+
+
+def _normalize_target(model_or_target: str | None) -> str:
+    raw = str(model_or_target or directory.BUILDER).strip()
+    if raw.startswith("tectonic/"):
+        raw = raw[len("tectonic/"):]
+    return raw or directory.BUILDER
+
+
+def _ensure_defaults_for_caller() -> None:
+    try:
+        from . import builtin_agents
+
+        uid = _actor_user_id()
+        if not studio_api.auth_enabled() or uid:
+            builtin_agents.ensure_default_agents(uid)
+    except Exception:
+        pass
+
+
+def _enforce_agent_allowlist(target: str) -> None:
+    key = api_keys.current_api_key()
+    if key is not None and not api_keys.is_agent_allowed(key, target):
+        raise HTTPException(403, f"API key is not permitted to access agent '{target}'.")
+
+
+async def _execute_target(
+    target: str,
+    message: str,
+    *,
+    session_key: str,
+    attachments: list[Any] | None = None,
+) -> dict[str, Any]:
+    _ensure_defaults_for_caller()
+    clean_target = _normalize_target(target)
+    _enforce_agent_allowlist(clean_target)
+
+    if not (message or "").strip() and not attachments:
+        raise HTTPException(400, "message must not be empty")
+
+    if clean_target in (directory.BUILDER, "builder"):
+        from google.adk.runners import Runner
+        from .agent import root_agent
+
+        started = time.perf_counter()
+        trace: list[dict[str, Any]] = [
+            {"type": "agent", "agent": root_agent.name, "detail": "builder · agent_builder"}
+        ]
+        images: list[dict[str, Any]] = []
+        session_id = directory.session_id_for(session_key, directory.BUILDER)
+        runner = Runner(
+            app_name=directory.BUILDER,
+            agent=root_agent,
+            session_service=directory._SESSIONS,
+            plugins=directory._plugins(),
+            auto_create_session=True,
+        )
+        reply = await directory.drive(runner, session_id, message, trace, attachments, images)
+        return {
+            "status": "success",
+            "target": directory.BUILDER,
+            "agent": root_agent.name,
+            "kind": "builder",
+            "project": None,
+            "reply": reply or ("(no text reply)" if not images else ""),
+            "trace": trace,
+            "images": images,
+            "session_id": session_id,
+            "duration_ms": round((time.perf_counter() - started) * 1000),
+        }
+
+    try:
+        res = await directory.run_agent(clean_target, message, session_key=session_key, attachments=attachments)
+        res["session_id"] = directory.session_id_for(session_key, res.get("target", clean_target))
+        return res
+    except directory.DirectoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+# --- API Key Management (/v1/keys & /api/keys) ----------------------------------------------------
+def _create_key_handler(body: dict[str, Any]) -> dict[str, Any]:
+    identifier = str(body.get("username") or body.get("user_id") or body.get("email") or body.get("identifier") or "")
+    password = str(body.get("password") or "")
+    name = str(body.get("name") or "API Key")
+    scopes = body.get("scopes")
+    if isinstance(body.get("preset"), str) and not scopes:
+        scopes = api_keys.SCOPE_PRESETS.get(body["preset"].strip().lower())
+    allowed_agents = body.get("allowed_agents")
+    rate_limit_rpm = body.get("rate_limit_rpm")
+    expires_in_days = body.get("expires_in_days")
+
+    expected_uid = _actor_user_id()
+    try:
+        return api_keys.create_key(
+            identifier=identifier,
+            password=password,
+            name=name,
+            scopes=scopes,
+            allowed_agents=allowed_agents,
+            rate_limit_rpm=rate_limit_rpm,
+            expires_in_days=expires_in_days,
+            expected_user_id=expected_uid,
+        )
+    except api_keys.ApiKeyAuthError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    except api_keys.ApiKeyError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _rotate_key_handler(key_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    identifier = str(body.get("username") or body.get("user_id") or body.get("email") or body.get("identifier") or "")
+    password = str(body.get("password") or "")
+    grace_seconds = int(body.get("grace_seconds") or 0)
+    expected_uid = _actor_user_id()
+    try:
+        return api_keys.rotate_key(
+            key_id=key_id,
+            identifier=identifier,
+            password=password,
+            grace_seconds=grace_seconds,
+            expected_user_id=expected_uid,
+        )
+    except api_keys.ApiKeyAuthError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    except api_keys.ApiKeyError as exc:
+        status = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status, str(exc)) from exc
+
+
+@v1_router.post("/keys")
+@keys_compat_router.post("/keys")
+async def create_api_key(body: dict = Body(...)) -> dict[str, Any]:
+    """Create a ``tec_live_`` API key (strictly verifies user ID / username + password)."""
+    return _create_key_handler(body)
+
+
+@v1_router.get("/keys")
+@keys_compat_router.get("/keys")
+async def list_api_keys() -> dict[str, Any]:
+    uid = _require_key_owner()
+    return {
+        "keys": api_keys.list_keys(uid),
+        "scopes": list(api_keys.ALL_SCOPES),
+        "presets": api_keys.SCOPE_PRESETS,
+        "plan_default_rpm": api_keys.PLAN_DEFAULT_RPM.get(entitlements.effective_plan_id(uid if uid != "local" else None), 20),
+    }
+
+
+@v1_router.patch("/keys/{key_id}")
+@keys_compat_router.patch("/keys/{key_id}")
+async def update_api_key(key_id: str, body: dict = Body(...)) -> dict[str, Any]:
+    uid = _require_key_owner()
+    try:
+        updated = api_keys.update_key(
+            uid,
+            key_id,
+            name=body.get("name") if "name" in body else None,
+            scopes=body.get("scopes") if "scopes" in body else None,
+            allowed_agents=body.get("allowed_agents") if "allowed_agents" in body else None,
+            rate_limit_rpm=body["rate_limit_rpm"] if "rate_limit_rpm" in body else ...,  # type: ignore[arg-type]
+            expires_in_days=body["expires_in_days"] if "expires_in_days" in body else ...,  # type: ignore[arg-type]
+        )
+    except api_keys.ApiKeyError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if updated is None:
+        raise HTTPException(404, "API key not found")
+    return {"api_key": updated}
+
+
+@v1_router.post("/keys/{key_id}/rotate")
+@keys_compat_router.post("/keys/{key_id}/rotate")
+async def rotate_api_key(key_id: str, body: dict = Body(...)) -> dict[str, Any]:
+    """Rotate an API key (strictly verifies user ID / username + password)."""
+    return _rotate_key_handler(key_id, body)
+
+
+@v1_router.delete("/keys/{key_id}")
+@keys_compat_router.delete("/keys/{key_id}")
+async def revoke_api_key(key_id: str) -> dict[str, Any]:
+    uid = _require_key_owner()
+    revoked = api_keys.revoke_key(uid, key_id)
+    if revoked is None:
+        raise HTTPException(404, "API key not found")
+    return {"revoked": True, "api_key": revoked}
+
+
+@v1_router.get("/keys/{key_id}/usage")
+@keys_compat_router.get("/keys/{key_id}/usage")
+async def get_single_key_usage(key_id: str, limit: int = 50) -> dict[str, Any]:
+    uid = _require_key_owner()
+    if not any(k["id"] == key_id for k in api_keys.list_keys(uid)):
+        raise HTTPException(404, "API key not found")
+    return ApiUsageRepository.summary_for_user(uid, key_id=key_id, limit=limit)
+
+
+@v1_router.get("/usage")
+@keys_compat_router.get("/usage")
+async def get_account_api_usage(limit: int = 50) -> dict[str, Any]:
+    uid = _require_key_owner()
+    return ApiUsageRepository.summary_for_user(uid, limit=limit)
+
+
+# --- Interactive OpenAPI Docs under /v1 -----------------------------------------------------------
+@v1_router.get("/openapi.json", include_in_schema=False)
+async def v1_openapi(request: Request):
+    return JSONResponse(request.app.openapi())
+
+
+@v1_router.get("/docs", include_in_schema=False)
+async def v1_swagger_docs():
+    return get_swagger_ui_html(openapi_url="/v1/openapi.json", title="Tectonic Developer API")
+
+
+@v1_router.get("/redoc", include_in_schema=False)
+async def v1_redoc_docs():
+    return get_redoc_html(openapi_url="/v1/openapi.json", title="Tectonic Developer API — ReDoc")
+
+
+# --- OpenAI-Compatible Models & Chat Completions --------------------------------------------------
+@v1_router.get("/models")
+async def list_v1_models() -> dict[str, Any]:
+    """OpenAI-compatible ``/v1/models`` listing all Tectonic agents reachable by this API key."""
+    _ensure_defaults_for_caller()
+    entries = directory.list_entries()
+    key = api_keys.current_api_key()
+    now = int(time.time())
+    data = []
+    for e in entries:
+        eid = e["id"]
+        if key is not None and not api_keys.is_agent_allowed(key, eid):
+            continue
+        data.append(
+            {
+                "id": eid,
+                "object": "model",
+                "created": now,
+                "owned_by": f"tectonic:{e.get('kind', 'agent')}",
+                "description": e.get("description") or "",
+                "app_name": e.get("app_name"),
+                "tools": e.get("tools") or [],
+            }
+        )
+    return {"object": "list", "data": data}
+
+
+@v1_router.post("/chat/completions")
+async def v1_chat_completions(body: dict = Body(...)):
+    """OpenAI-compatible chat completions running any Tectonic agent (builder, default, generated, or sub-agent)."""
+    target = _normalize_target(body.get("model") or body.get("agent") or directory.BUILDER)
+    _enforce_agent_allowlist(target)
+    prompt = _extract_prompt_and_history(body.get("messages"))
+    session_key = str(body.get("session_id") or body.get("conversation_id") or body.get("user") or f"api_{secrets.token_hex(6)}")
+    stream = bool(body.get("stream", False))
+
+    result = await _execute_target(target, prompt, session_key=session_key)
+    completion_id = f"chatcmpl_{secrets.token_hex(12)}"
+    created = int(time.time())
+    reply_text = str(result.get("reply") or "")
+
+    if not stream:
+        return {
+            "id": completion_id,
+            "object": "chat.completion",
+            "created": created,
+            "model": target,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": reply_text},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "tectonic": {
+                "target": result.get("target"),
+                "agent": result.get("agent"),
+                "kind": result.get("kind"),
+                "project": result.get("project"),
+                "session_id": result.get("session_id"),
+                "trace": result.get("trace") or [],
+                "images": result.get("images") or [],
+                "duration_ms": result.get("duration_ms", 0),
+            },
+        }
+
+    async def _sse():
+        first_chunk = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": target,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": reply_text}, "finish_reason": None}],
+        }
+        yield f"data: {json.dumps(first_chunk)}\n\n"
+        final_chunk = {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": target,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "tectonic": {
+                "target": result.get("target"),
+                "agent": result.get("agent"),
+                "session_id": result.get("session_id"),
+                "trace": result.get("trace") or [],
+                "images": result.get("images") or [],
+                "duration_ms": result.get("duration_ms", 0),
+            },
+        }
+        yield f"data: {json.dumps(final_chunk)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(_sse(), media_type="text/event-stream")
+
+
+# --- Full Native Tectonic Agent Endpoints ---------------------------------------------------------
+@v1_router.get("/agents")
+async def v1_list_agents() -> dict[str, Any]:
+    _ensure_defaults_for_caller()
+    key = api_keys.current_api_key()
+    system_agents = (await studio_api.list_system_agents())["agents"]
+    directory_entries = directory.list_entries()
+    if key is not None:
+        system_agents = [a for a in system_agents if api_keys.is_agent_allowed(key, a["name"])]
+        directory_entries = [e for e in directory_entries if api_keys.is_agent_allowed(key, e["id"])]
+    return {"agents": system_agents, "directory": directory_entries}
+
+
+@v1_router.post("/agents/build")
+async def v1_build_agent(body: dict = Body(...)) -> dict[str, Any]:
+    _enforce_agent_allowlist(directory.BUILDER)
+    message = str(body.get("message") or body.get("prompt") or "").strip()
+    if not message:
+        raise HTTPException(400, "message or prompt is required")
+    session_key = str(body.get("session_id") or f"build_{secrets.token_hex(6)}")
+    return await _execute_target(directory.BUILDER, message, session_key=session_key)
+
+
+@v1_router.post("/agents/run")
+@v1_router.post("/agents/{target:path}/run")
+async def v1_run_agent(target: str = directory.BUILDER, body: dict = Body(...)):
+    _enforce_agent_allowlist(_normalize_target(target))
+    message = str(body.get("message") or body.get("prompt") or "").strip()
+    if not message:
+        raise HTTPException(400, "message or prompt is required")
+    session_key = str(body.get("session_id") or f"run_{secrets.token_hex(6)}")
+    result = await _execute_target(target, message, session_key=session_key)
+    if not body.get("stream"):
+        return result
+
+    async def _sse():
+        for step in result.get("trace") or []:
+            yield f"event: trace\ndata: {json.dumps(step)}\n\n"
+        yield f"event: final\ndata: {json.dumps(result)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(_sse(), media_type="text/event-stream")
+
+
+@v1_router.post("/runs/stop")
+async def v1_stop_run(body: dict = Body(default_factory=dict)) -> dict[str, Any]:
+    return await studio_api.stop_run(body)
+
+
+@v1_router.get("/agents/{name}/files")
+async def v1_get_agent_files(name: str) -> dict[str, Any]:
+    _enforce_agent_allowlist(name)
+    return await studio_api.get_agent_files(name)
+
+
+@v1_router.put("/agents/{name}/files")
+@v1_router.post("/agents/{name}/files")
+async def v1_save_agent_file(name: str, body: dict = Body(...)) -> dict[str, Any]:
+    _enforce_agent_allowlist(name)
+    return await studio_api.save_agent_file(name, body)
+
+
+@v1_router.get("/agents/{name}/env")
+async def v1_get_agent_env(name: str) -> dict[str, Any]:
+    _enforce_agent_allowlist(name)
+    return await studio_api.get_agent_env(name)
+
+
+@v1_router.put("/agents/{name}/env")
+@v1_router.post("/agents/{name}/env")
+async def v1_save_agent_env(name: str, body: dict = Body(...)) -> dict[str, Any]:
+    _enforce_agent_allowlist(name)
+    return await studio_api.save_agent_env(name, body)
+
+
+@v1_router.post("/agents/{target:path}/edit")
+async def v1_edit_agent(target: str, body: dict = Body(...)) -> dict[str, Any]:
+    _enforce_agent_allowlist(target)
+    request = str(body.get("request") or body.get("message") or "").strip()
+    if not request:
+        raise HTTPException(400, "request is required")
+    session_key = str(body.get("session_id") or adk_user())
+    try:
+        return await editor.edit_agent(target, request, session_key=session_key)
+    except directory.DirectoryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@v1_router.post("/agents/{target:path}/edit/undo")
+async def v1_undo_agent_edit(target: str) -> dict[str, Any]:
+    _enforce_agent_allowlist(target)
+    try:
+        return await editor.undo_last_edit(target)
+    except directory.DirectoryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@v1_router.get("/agents/{target:path}/edits")
+async def v1_list_agent_edits(target: str) -> dict[str, Any]:
+    _enforce_agent_allowlist(target)
+    try:
+        return editor.list_edits(target)
+    except directory.DirectoryError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@v1_router.delete("/agents/{target:path}")
+async def v1_delete_agent(target: str) -> dict[str, Any]:
+    _enforce_agent_allowlist(target)
+    try:
+        return await directory.delete_agent(target)
+    except directory.DirectoryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+# --- Platform Modules -----------------------------------------------------------------------------
+@v1_router.get("/modules")
+async def v1_list_modules() -> dict[str, Any]:
+    from tectonic_runtime import get_runtime
+
+    rt = get_runtime()
+    try:
+        allowed = entitlements.allowed_modules(entitlements.effective_plan_id(current_user()))
+        modules = [m for m in rt.describe() if m["module"] in allowed]
+    except Exception:
+        modules = rt.describe()
+    return {"modules": modules}
+
+
+@v1_router.post("/modules/{module}/{operation}")
+async def v1_invoke_module(module: str, operation: str, payload: dict = Body(default_factory=dict)) -> dict[str, Any]:
+    from tectonic_runtime import CallContext, get_runtime
+
+    rt = get_runtime()
+    if module not in rt.modules:
+        raise HTTPException(404, f"Unknown module '{module}'")
+    try:
+        allowed = entitlements.allowed_modules(entitlements.effective_plan_id(current_user()))
+    except Exception:
+        allowed = set(rt.modules)
+    if module not in allowed:
+        plan_id = entitlements.effective_plan_id(current_user())
+        detail = entitlements.module_lock_hint(plan_id, module) or f"Module '{module}' is not included in your plan."
+        raise HTTPException(403, {"code": "MODULE_LOCKED", "detail": detail})
+    ctx = CallContext(
+        agent_id="api_client",
+        tenant_id=current_user() or "default",
+        role="operator",
+        session_id="v1-api",
+    )
+    return (await rt.invoke(module, operation, payload, ctx)).to_dict()
+
+
+# --- Connectors, Images, Media & Web Search -------------------------------------------------------
+@v1_router.get("/connectors/catalog")
+async def v1_connectors_catalog() -> dict[str, Any]:
+    from . import connectors_api
+
+    return await connectors_api.catalog()
+
+
+@v1_router.get("/connectors/connections")
+async def v1_connectors_connections() -> dict[str, Any]:
+    from . import connectors_api
+
+    return await connectors_api.connections()
+
+
+@v1_router.post("/connectors/connect")
+async def v1_connectors_connect(body: dict = Body(...)) -> dict[str, Any]:
+    from . import connectors_api
+
+    return await connectors_api.connect(body)
+
+
+@v1_router.delete("/connectors/connections/{connector}")
+async def v1_connectors_disconnect(connector: str, connection: str = "default") -> dict[str, Any]:
+    from . import connectors_api
+
+    return await connectors_api.disconnect(connector, connection=connection)
+
+
+@v1_router.get("/connectors/notices")
+async def v1_connectors_notices(after: int = 0, project: str | None = None) -> dict[str, Any]:
+    from . import connectors_api
+
+    return await connectors_api.notices(after=after, project=project)
+
+
+@v1_router.get("/images/recent")
+async def v1_recent_images() -> dict[str, Any]:
+    return await studio_api.recent_images()
+
+
+@v1_router.post("/images/generate")
+async def v1_generate_image(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.generate_image(body)
+
+
+@v1_router.get("/media/images/{image_id}")
+async def v1_get_image(image_id: str, download: bool = False):
+    from . import media_api
+
+    return await media_api.get_image(image_id, download=download)
+
+
+@v1_router.get("/web-search/status")
+async def v1_web_search_status() -> dict[str, Any]:
+    return await studio_api.web_search_status()
+
+
+@v1_router.put("/web-search/provider")
+async def v1_web_search_choose(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.web_search_choose(body)
+
+
+@v1_router.post("/web-search")
+async def v1_web_search_execute(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.web_search_execute(body)
+
+
+# --- Conversations, Account, Plans & Settings -----------------------------------------------------
+@v1_router.get("/conversations")
+async def v1_list_conversations() -> dict[str, Any]:
+    return await studio_api.list_conversations()
+
+
+@v1_router.get("/conversations/{conv_id}")
+async def v1_get_conversation(conv_id: str) -> dict[str, Any]:
+    return await studio_api.get_conversation(conv_id)
+
+
+@v1_router.put("/conversations/{conv_id}")
+async def v1_save_conversation(conv_id: str, body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.save_conversation(conv_id, body)
+
+
+@v1_router.patch("/conversations/{conv_id}")
+async def v1_rename_conversation(conv_id: str, body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.rename_conversation(conv_id, body)
+
+
+@v1_router.delete("/conversations/{conv_id}")
+async def v1_delete_conversation(conv_id: str) -> dict[str, Any]:
+    return await studio_api.delete_conversation(conv_id)
+
+
+@v1_router.get("/me")
+async def v1_me() -> dict[str, Any]:
+    info = await studio_api.auth_me()
+    key = api_keys.current_api_key()
+    return {
+        **info,
+        "auth_method": "api_key" if key is not None else "session_token",
+        "api_key": (
+            {
+                "id": key["id"],
+                "name": key["name"],
+                "key_prefix": key["key_prefix"],
+                "scopes": key.get("scopes") or ["*"],
+                "allowed_agents": key.get("allowed_agents") or ["*"],
+                "effective_rpm": api_keys.effective_rpm_limit(key),
+            }
+            if key is not None
+            else None
+        ),
+    }
+
+
+@v1_router.get("/plans")
+async def v1_plans() -> dict[str, Any]:
+    return await studio_api.list_plans()
+
+
+@v1_router.get("/plan")
+async def v1_plan() -> dict[str, Any]:
+    return await studio_api.current_plan()
+
+
+@v1_router.put("/plan")
+async def v1_choose_plan(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.choose_plan(body)
+
+
+@v1_router.get("/plan/report")
+async def v1_plan_report() -> dict[str, Any]:
+    return await studio_api.plan_report()
+
+
+@v1_router.get("/settings")
+async def v1_settings() -> dict[str, Any]:
+    return await studio_api.studio_settings()
+
+
+@v1_router.put("/settings/custom")
+async def v1_custom_save(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.studio_custom_save(body)
+
+
+@v1_router.delete("/settings/custom")
+async def v1_custom_clear() -> dict[str, Any]:
+    return await studio_api.studio_custom_clear()
+
+
+@v1_router.post("/settings/mode")
+async def v1_settings_mode(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.studio_mode(body)

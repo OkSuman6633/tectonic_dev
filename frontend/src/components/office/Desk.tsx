@@ -104,13 +104,15 @@ function OfficeMonitor({
 }) {
   const tex = useMemo(() => makeWorkScreenTexture(variant, accent), [variant, accent]);
   return (
-    <group position={[x, 1.04, z]} rotation={[0, rotY, 0]}>
-      <mesh>
-        <boxGeometry args={[width, 0.42, 0.032]} />
-        <meshStandardMaterial color="#1F2937" roughness={0.38} metalness={0.4} />
+    <group position={[x, 0.754, z]} rotation={[0, rotY, 0]}>
+      {/* Slim Display Bezel Body */}
+      <mesh position={[0, 0.295, 0]} castShadow>
+        <boxGeometry args={[width, 0.39, 0.026]} />
+        <meshStandardMaterial color="#1F2937" roughness={0.36} metalness={0.42} />
       </mesh>
-      <mesh position={[0, 0, 0.019]}>
-        <planeGeometry args={[width - 0.04, 0.36]} />
+      {/* Active Display Screen */}
+      <mesh position={[0, 0.295, 0.015]}>
+        <planeGeometry args={[width - 0.032, 0.35]} />
         {tex ? (
           <meshStandardMaterial
             ref={screenMatRef}
@@ -124,13 +126,15 @@ function OfficeMonitor({
           <meshStandardMaterial ref={screenMatRef} color="#E2E8F0" emissive={accent} emissiveIntensity={0.25} />
         )}
       </mesh>
-      <mesh position={[0, -0.26, -0.015]}>
-        <boxGeometry args={[0.042, 0.16, 0.036]} />
-        <meshStandardMaterial color="#4B5563" metalness={0.55} roughness={0.35} />
+      {/* Brushed Steel Riser Neck */}
+      <mesh position={[0, 0.145, -0.022]} castShadow>
+        <boxGeometry args={[0.042, 0.26, 0.032]} />
+        <meshStandardMaterial color="#4B5563" metalness={0.58} roughness={0.34} />
       </mesh>
-      <mesh position={[0, -0.33, 0.01]}>
-        <boxGeometry args={[0.18, 0.018, 0.13]} />
-        <meshStandardMaterial color="#374151" metalness={0.5} roughness={0.38} />
+      {/* Weighted Monitor Base Plate flush on Desktop */}
+      <mesh position={[0, 0.008, 0.005]} castShadow receiveShadow>
+        <boxGeometry args={[0.18, 0.016, 0.13]} />
+        <meshStandardMaterial color="#374151" metalness={0.52} roughness={0.36} />
       </mesh>
     </group>
   );
@@ -263,7 +267,7 @@ function makeLaptopScreenTexture(variant: 'code' | 'terminal' | 'analytics', acc
   return tex;
 }
 
-/** Realistic stylized 3D open laptop with aluminum chassis, keyboard deck, trackpad & glowing active screen. */
+/** Realistic stylized 3D open laptop with anodized aluminum chassis, keyboard deck, trackpad & glowing active screen. */
 function OfficeLaptop({
   position,
   rotation = [0, 0, 0],
@@ -281,35 +285,56 @@ function OfficeLaptop({
 
   return (
     <group position={position} rotation={rotation}>
-      {/* Lower Base Chassis */}
-      <mesh position={[0, 0.007, 0]}>
-        <boxGeometry args={[0.38, 0.014, 0.25]} />
-        <meshStandardMaterial color="#1E293B" metalness={0.72} roughness={0.3} />
-      </mesh>
+      {/* Lower Anodized Aluminum Base Chassis */}
+      <RoundedBox args={[0.38, 0.014, 0.25]} radius={0.004} smoothness={1} position={[0, 0.007, 0]} castShadow>
+        <meshStandardMaterial color="#475569" metalness={0.62} roughness={0.32} />
+      </RoundedBox>
 
-      {/* Recessed Keyboard Deck */}
-      <mesh position={[0, 0.0148, -0.035]}>
+      {/* Recessed Dark Keyboard Well & Crisp Keycap Rows */}
+      <mesh position={[0, 0.0145, -0.032]}>
         <boxGeometry args={[0.33, 0.002, 0.13]} />
-        <meshStandardMaterial color="#0B132B" roughness={0.65} />
+        <meshStandardMaterial color="#0F172A" roughness={0.68} />
+      </mesh>
+      {[-0.072, -0.046, -0.02, 0.006].map((kz) => (
+        <mesh key={kz} position={[0, 0.0162, kz]}>
+          <boxGeometry args={[0.31, 0.0025, 0.018]} />
+          <meshStandardMaterial color="#1E293B" roughness={0.52} />
+        </mesh>
+      ))}
+
+      {/* Glass-Smooth Precision Trackpad */}
+      <mesh position={[0, 0.0148, 0.068]}>
+        <boxGeometry args={[0.125, 0.0018, 0.074]} />
+        <meshStandardMaterial color="#334155" metalness={0.52} roughness={0.26} />
       </mesh>
 
-      {/* Glass-Smooth Trackpad */}
-      <mesh position={[0, 0.0148, 0.065]}>
-        <boxGeometry args={[0.12, 0.0015, 0.075]} />
-        <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.25} />
+      {/* Sleek Cylindrical Hinge Barrel */}
+      <mesh position={[0, 0.014, -0.122]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.0065, 0.0065, 0.30, 12]} />
+        <meshStandardMaterial color="#1E293B" metalness={0.65} roughness={0.32} />
       </mesh>
 
-      {/* Open Angled Display Lid (Tilted back ~110 degrees, facing seated employee) */}
-      <group position={[0, 0.015, -0.124]} rotation={[0.32, 0, 0]}>
-        {/* Aluminum Outer Lid Backing */}
-        <mesh position={[0, 0.122, 0]}>
+      {/* Open Angled Display Lid (Tilted cleanly back ~104° facing seated employee) */}
+      <group position={[0, 0.015, -0.124]} rotation={[-0.24, 0, 0]}>
+        {/* Brushed Space-Gray Aluminum Lid Backing */}
+        <mesh position={[0, 0.122, 0]} castShadow>
           <boxGeometry args={[0.38, 0.245, 0.008]} />
-          <meshStandardMaterial color="#1E293B" metalness={0.75} roughness={0.28} />
+          <meshStandardMaterial color="#475569" metalness={0.65} roughness={0.3} />
+        </mesh>
+        {/* Subtle Metallic Emblem on Outer Lid Back */}
+        <mesh position={[0, 0.128, -0.0046]}>
+          <circleGeometry args={[0.016, 16]} />
+          <meshStandardMaterial color="#CBD5E1" metalness={0.85} roughness={0.22} />
+        </mesh>
+        {/* Thin Dark Screen Bezel */}
+        <mesh position={[0, 0.122, 0.0042]}>
+          <planeGeometry args={[0.372, 0.236]} />
+          <meshStandardMaterial color="#0F172A" roughness={0.4} />
         </mesh>
 
         {/* Display Surface Face */}
-        <mesh position={[0, 0.122, 0.005]}>
-          <planeGeometry args={[0.355, 0.222]} />
+        <mesh position={[0, 0.122, 0.0052]}>
+          <planeGeometry args={[0.354, 0.218]} />
           {screenTex ? (
             <meshStandardMaterial
               ref={screenMatRef}
@@ -324,6 +349,96 @@ function OfficeLaptop({
           )}
         </mesh>
       </group>
+    </group>
+  );
+}
+
+/** Articulated architect task lamp with nested joints so base, arms, elbow, and shade align cleanly. */
+function DeskLamp({ position, rotationY = 0 }: { position: Vec3; rotationY?: number }) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {/* Weighted Matte Slate Circular Base */}
+      <mesh position={[0, 0.011, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.078, 0.086, 0.022, 24]} />
+        <meshStandardMaterial color="#334155" metalness={0.45} roughness={0.42} />
+      </mesh>
+      {/* Brass Swivel Collar */}
+      <mesh position={[0, 0.027, 0]} castShadow>
+        <cylinderGeometry args={[0.022, 0.026, 0.014, 16]} />
+        <meshStandardMaterial color="#B88E56" metalness={0.68} roughness={0.3} />
+      </mesh>
+      {/* Lower Articulated Brass Arm */}
+      <group position={[0, 0.032, 0]} rotation={[0, 0, 0.28]}>
+        <mesh position={[0, 0.115, 0]} castShadow>
+          <cylinderGeometry args={[0.01, 0.012, 0.23, 12]} />
+          <meshStandardMaterial color="#B88E56" metalness={0.65} roughness={0.32} />
+        </mesh>
+        {/* Machined Brass Elbow Knuckle */}
+        <mesh position={[0, 0.23, 0]} castShadow>
+          <sphereGeometry args={[0.016, 12, 12]} />
+          <meshStandardMaterial color="#9A7240" metalness={0.7} roughness={0.28} />
+        </mesh>
+        {/* Upper Articulated Arm angling forward toward desk work surface */}
+        <group position={[0, 0.23, 0]} rotation={[0, 0, -0.88]}>
+          <mesh position={[0, 0.105, 0]} castShadow>
+            <cylinderGeometry args={[0.009, 0.01, 0.21, 12]} />
+            <meshStandardMaterial color="#B88E56" metalness={0.65} roughness={0.32} />
+          </mesh>
+          {/* Swivel Head Joint & Lamp Shade */}
+          <group position={[0, 0.21, 0]} rotation={[0, 0, 0.24]}>
+            <mesh position={[0, 0.008, 0]} castShadow>
+              <cylinderGeometry args={[0.016, 0.02, 0.024, 16]} />
+              <meshStandardMaterial color="#9A7240" metalness={0.7} roughness={0.28} />
+            </mesh>
+            {/* Spun Matte-Charcoal Flared Shade */}
+            <mesh position={[0, -0.052, 0]} castShadow>
+              <cylinderGeometry args={[0.026, 0.082, 0.112, 24]} />
+              <meshStandardMaterial color="#273244" metalness={0.42} roughness={0.44} />
+            </mesh>
+            {/* Warm Inner Diffuser & Glowing LED Bulb */}
+            <mesh position={[0, -0.105, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.077, 24]} />
+              <meshStandardMaterial color="#FFFBEB" emissive="#FDE68A" emissiveIntensity={1.4} roughness={0.4} />
+            </mesh>
+            <mesh position={[0, -0.095, 0]}>
+              <sphereGeometry args={[0.022, 12, 10]} />
+              <meshStandardMaterial color="#FFFFFF" emissive="#FEF3C7" emissiveIntensity={2.0} />
+            </mesh>
+          </group>
+        </group>
+      </group>
+    </group>
+  );
+}
+
+/** Realistic succulent desk planter in a smooth ceramic pot with dark soil and layered leaves. */
+function DeskSucculent({ position }: { position: Vec3 }) {
+  return (
+    <group position={position}>
+      <mesh position={[0, 0.042, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.056, 0.045, 0.084, 20]} />
+        <meshStandardMaterial color="#EFE9DF" roughness={0.62} />
+      </mesh>
+      <mesh position={[0, 0.0845, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[0.051, 18]} />
+        <meshStandardMaterial color="#4A3525" roughness={0.95} />
+      </mesh>
+      {[0, 1.05, 2.1, 3.15, 4.2, 5.25].map((ang, i) => (
+        <group key={i} rotation={[0, ang, 0]}>
+          <mesh position={[0.026, 0.102, 0]} rotation={[0, 0, -0.58]} castShadow>
+            <boxGeometry args={[0.016, 0.048, 0.024]} />
+            <meshStandardMaterial color={i % 2 === 0 ? '#3E825B' : '#4E946B'} roughness={0.7} />
+          </mesh>
+        </group>
+      ))}
+      {[0.52, 2.1, 3.67, 5.24].map((ang, i) => (
+        <group key={`inner-${i}`} rotation={[0, ang, 0]}>
+          <mesh position={[0.013, 0.115, 0]} rotation={[0, 0, -0.25]} castShadow>
+            <boxGeometry args={[0.014, 0.042, 0.02]} />
+            <meshStandardMaterial color="#58A276" roughness={0.68} />
+          </mesh>
+        </group>
+      ))}
     </group>
   );
 }
@@ -398,29 +513,53 @@ function DeskImpl({ id, position, palette }: { id: string; position: Vec3; palet
         <meshStandardMaterial color={isBuilder ? '#BD8F62' : palette.deskTop} roughness={0.56} />
       </RoundedBox>
 
-      {/* Steel A-Frame Desk Legs */}
+      {/* Steel A-Frame Desk Legs + Rear Modesty Crossbar */}
       {[-deskW / 2 + 0.12, deskW / 2 - 0.12].map((lx) => (
         <group key={lx} position={[lx, 0, -0.05]}>
-          <mesh position={[0, 0.35, -deskD / 2 + 0.12]}>
+          <mesh position={[0, 0.35, -deskD / 2 + 0.12]} castShadow>
             <boxGeometry args={[0.05, 0.7, 0.05]} />
             <meshStandardMaterial color={palette.deskLeg} metalness={0.42} roughness={0.45} />
           </mesh>
-          <mesh position={[0, 0.35, deskD / 2 - 0.12]}>
+          <mesh position={[0, 0.35, deskD / 2 - 0.12]} castShadow>
             <boxGeometry args={[0.05, 0.7, 0.05]} />
             <meshStandardMaterial color={palette.deskLeg} metalness={0.42} roughness={0.45} />
           </mesh>
-          <mesh position={[0, 0.04, 0]}>
+          <mesh position={[0, 0.02, 0]} castShadow>
             <boxGeometry args={[0.055, 0.04, deskD - 0.2]} />
             <meshStandardMaterial color={palette.deskLeg} metalness={0.42} roughness={0.45} />
           </mesh>
         </group>
       ))}
-
-      {/* Under-desk drawer pedestal on the right */}
-      <mesh position={[deskW / 2 - 0.32, 0.29, -0.04]} castShadow receiveShadow>
-        <boxGeometry args={[0.38, 0.56, 0.58]} />
-        <meshStandardMaterial color="#F1ECE4" roughness={0.68} />
+      <mesh position={[0, 0.64, -0.05 - deskD / 2 + 0.12]} castShadow>
+        <boxGeometry args={[deskW - 0.24, 0.045, 0.036]} />
+        <meshStandardMaterial color={palette.deskLeg} metalness={0.42} roughness={0.45} />
       </mesh>
+
+      {/* Organized Under-Desk 3-Drawer Pedestal (clear of steel legs) */}
+      <group position={[deskW / 2 - 0.37, 0, -0.06]}>
+        {/* Recessed Dark Plinth Base */}
+        <mesh position={[0, 0.015, 0]} castShadow>
+          <boxGeometry args={[0.31, 0.03, 0.50]} />
+          <meshStandardMaterial color="#334155" metalness={0.45} roughness={0.45} />
+        </mesh>
+        {/* Cabinet Carcass */}
+        <RoundedBox args={[0.34, 0.56, 0.54]} radius={0.016} smoothness={1} position={[0, 0.31, 0]} castShadow receiveShadow>
+          <meshStandardMaterial color="#EFECE5" roughness={0.68} />
+        </RoundedBox>
+        {/* 3 Drawer Fronts & Brushed Aluminum Pulls */}
+        {[0.14, 0.32, 0.49].map((dy, idx) => (
+          <group key={idx} position={[0, dy, 0.273]}>
+            <mesh>
+              <boxGeometry args={[0.30, 0.145, 0.012]} />
+              <meshStandardMaterial color="#FAF8F4" roughness={0.62} />
+            </mesh>
+            <mesh position={[0, 0.035, 0.01]}>
+              <boxGeometry args={[0.10, 0.012, 0.012]} />
+              <meshStandardMaterial color="#64748B" metalness={0.65} roughness={0.3} />
+            </mesh>
+          </group>
+        ))}
+      </group>
 
       {/* ================================================================================= */}
       {/* COMPUTING EQUIPMENT HARDWARE (Laptop Workstation vs Desktop Monitor vs Hybrid) */}
@@ -428,35 +567,43 @@ function DeskImpl({ id, position, palette }: { id: string; position: Vec3; palet
       {equipment === 'laptop' && (
         <group>
           {/* Centered Soft Felt Desk Mat */}
-          <mesh position={[0, 0.758, 0.1]} receiveShadow>
-            <boxGeometry args={[0.82, 0.008, 0.36]} />
+          <RoundedBox args={[0.84, 0.008, 0.38]} radius={0.003} smoothness={1} position={[0, 0.758, 0.13]} receiveShadow>
             <meshStandardMaterial color="#475569" roughness={0.92} />
-          </mesh>
+          </RoundedBox>
 
           {/* Sleek Aluminum Laptop Open in Center of Mat directly in front of employee */}
           <OfficeLaptop
-            position={[0, 0.762, 0.08]}
+            position={[-0.02, 0.762, 0.13]}
             variant={hashString(id) % 2 === 0 ? 'terminal' : 'code'}
             accent={accentColor}
             screenMatRef={laptopScreenMat}
           />
 
-          {/* Wireless Mouse on the right */}
-          <mesh position={[0.26, 0.77, 0.12]}>
-            <boxGeometry args={[0.075, 0.024, 0.115]} />
-            <meshStandardMaterial color="#334155" roughness={0.45} />
-          </mesh>
-
-          {/* Lined Technical Notebook & Pen on the left */}
-          <group position={[-0.44, 0.762, 0.08]}>
-            <mesh>
-              <boxGeometry args={[0.18, 0.014, 0.24]} />
-              <meshStandardMaterial color="#F8FAFC" roughness={0.8} />
+          {/* Sculpted Wireless Mouse on the right side of the Desk Mat */}
+          <group position={[0.28, 0.762, 0.15]}>
+            <RoundedBox args={[0.068, 0.024, 0.108]} radius={0.01} smoothness={1} position={[0, 0.012, 0]} castShadow>
+              <meshStandardMaterial color="#334155" roughness={0.42} />
+            </RoundedBox>
+            <mesh position={[0, 0.023, -0.024]} rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.005, 0.005, 0.01, 10]} />
+              <meshStandardMaterial color="#0F172A" roughness={0.5} />
             </mesh>
-            {/* Pen */}
-            <mesh position={[0.11, 0.012, 0]} rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.004, 0.004, 0.16, 6]} />
-              <meshStandardMaterial color="#2563EB" metalness={0.7} roughness={0.3} />
+          </group>
+
+          {/* Hardcover Technical Notebook & Pen neatly on the left of the Desk Mat */}
+          <group position={[-deskW / 2 + 0.24, 0.754, 0.11]} rotation={[0, 0.06, 0]}>
+            <mesh position={[0, 0.005, 0]} castShadow>
+              <boxGeometry args={[0.17, 0.01, 0.23]} />
+              <meshStandardMaterial color="#334155" roughness={0.7} />
+            </mesh>
+            <mesh position={[0, 0.011, 0]}>
+              <boxGeometry args={[0.158, 0.007, 0.218]} />
+              <meshStandardMaterial color="#F8FAFC" roughness={0.82} />
+            </mesh>
+            {/* Pen resting cleanly on top of notebook */}
+            <mesh position={[0.03, 0.019, 0]} rotation={[Math.PI / 2, 0, -0.14]} castShadow>
+              <cylinderGeometry args={[0.0045, 0.0045, 0.155, 8]} />
+              <meshStandardMaterial color="#2563EB" metalness={0.68} roughness={0.28} />
             </mesh>
           </group>
         </group>
@@ -464,35 +611,44 @@ function DeskImpl({ id, position, palette }: { id: string; position: Vec3; palet
 
       {equipment === 'monitor' && (
         <group>
-          {/* Soft Felt Desk Mat, Mechanical Keyboard & Wireless Mouse */}
-          <mesh position={[-0.08, 0.758, 0.12]} receiveShadow>
-            <boxGeometry args={[0.78, 0.008, 0.32]} />
+          {/* Soft Felt Desk Mat, Mechanical Keyboard & Sculpted Wireless Mouse */}
+          <RoundedBox args={[0.82, 0.008, 0.34]} radius={0.003} smoothness={1} position={[0, 0.758, 0.13]} receiveShadow>
             <meshStandardMaterial color="#475569" roughness={0.92} />
-          </mesh>
-          <mesh position={[-0.14, 0.77, 0.14]}>
-            <boxGeometry args={[0.42, 0.022, 0.14]} />
-            <meshStandardMaterial color="#F8FAFC" roughness={0.5} />
-          </mesh>
-          <mesh position={[0.2, 0.77, 0.14]}>
-            <boxGeometry args={[0.075, 0.024, 0.115]} />
-            <meshStandardMaterial color="#334155" roughness={0.45} />
-          </mesh>
+          </RoundedBox>
+          <group position={[-0.08, 0.762, 0.14]}>
+            <RoundedBox args={[0.42, 0.014, 0.142]} radius={0.004} smoothness={1} position={[0, 0.007, 0]} castShadow>
+              <meshStandardMaterial color="#E2E8F0" metalness={0.35} roughness={0.42} />
+            </RoundedBox>
+            <mesh position={[0, 0.016, 0]}>
+              <boxGeometry args={[0.39, 0.008, 0.118]} />
+              <meshStandardMaterial color="#1E293B" roughness={0.58} />
+            </mesh>
+          </group>
+          <group position={[0.25, 0.762, 0.15]}>
+            <RoundedBox args={[0.068, 0.024, 0.108]} radius={0.01} smoothness={1} position={[0, 0.012, 0]} castShadow>
+              <meshStandardMaterial color="#334155" roughness={0.42} />
+            </RoundedBox>
+            <mesh position={[0, 0.023, -0.024]} rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.005, 0.005, 0.01, 10]} />
+              <meshStandardMaterial color="#0F172A" roughness={0.5} />
+            </mesh>
+          </group>
 
-          {/* Dual Office Monitors */}
+          {/* Dual Office Monitors (spaced cleanly clear of DeskLamp & Plant) */}
           <OfficeMonitor
-            x={isBuilder ? -0.44 : -0.36}
+            x={isBuilder ? -0.38 : -0.31}
             z={-0.25}
-            rotY={0.16}
-            width={isBuilder ? 0.7 : 0.62}
+            rotY={0.14}
+            width={isBuilder ? 0.66 : 0.54}
             variant="code"
             accent={accentColor}
             screenMatRef={screenMat}
           />
           <OfficeMonitor
-            x={isBuilder ? 0.44 : 0.36}
+            x={isBuilder ? 0.38 : 0.31}
             z={-0.25}
-            rotY={-0.16}
-            width={isBuilder ? 0.7 : 0.62}
+            rotY={-0.14}
+            width={isBuilder ? 0.66 : 0.54}
             variant="analytics"
             accent={accentColor}
           />
@@ -502,39 +658,46 @@ function DeskImpl({ id, position, palette }: { id: string; position: Vec3; palet
       {equipment === 'hybrid' && (
         <group>
           {/* Desk Mat */}
-          <mesh position={[0.08, 0.758, 0.12]} receiveShadow>
-            <boxGeometry args={[0.82, 0.008, 0.32]} />
+          <RoundedBox args={[0.84, 0.008, 0.34]} radius={0.003} smoothness={1} position={[0.04, 0.758, 0.13]} receiveShadow>
             <meshStandardMaterial color="#475569" roughness={0.92} />
-          </mesh>
-          <mesh position={[0.05, 0.77, 0.14]}>
-            <boxGeometry args={[0.42, 0.022, 0.14]} />
-            <meshStandardMaterial color="#F8FAFC" roughness={0.5} />
-          </mesh>
-          <mesh position={[0.36, 0.77, 0.14]}>
-            <boxGeometry args={[0.075, 0.024, 0.115]} />
-            <meshStandardMaterial color="#334155" roughness={0.45} />
-          </mesh>
+          </RoundedBox>
+          <group position={[-0.02, 0.762, 0.14]}>
+            <RoundedBox args={[0.42, 0.014, 0.142]} radius={0.004} smoothness={1} position={[0, 0.007, 0]} castShadow>
+              <meshStandardMaterial color="#E2E8F0" metalness={0.35} roughness={0.42} />
+            </RoundedBox>
+            <mesh position={[0, 0.016, 0]}>
+              <boxGeometry args={[0.39, 0.008, 0.118]} />
+              <meshStandardMaterial color="#1E293B" roughness={0.58} />
+            </mesh>
+          </group>
+          <group position={[0.31, 0.762, 0.15]}>
+            <RoundedBox args={[0.068, 0.024, 0.108]} radius={0.01} smoothness={1} position={[0, 0.012, 0]} castShadow>
+              <meshStandardMaterial color="#334155" roughness={0.42} />
+            </RoundedBox>
+            <mesh position={[0, 0.023, -0.024]} rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.005, 0.005, 0.01, 10]} />
+              <meshStandardMaterial color="#0F172A" roughness={0.5} />
+            </mesh>
+          </group>
 
           {/* Main Large Desktop Monitor */}
           <OfficeMonitor
-            x={0.22}
+            x={0.20}
             z={-0.25}
             rotY={-0.08}
-            width={0.76}
+            width={0.68}
             variant="analytics"
             accent={accentColor}
             screenMatRef={screenMat}
           />
 
-          {/* Docked Open Laptop on Raised Ergonomic Aluminum Stand on the left */}
-          <group position={[-0.46, 0.758, -0.06]} rotation={[0, 0.28, 0]}>
-            {/* Aluminum Laptop Stand */}
-            <mesh position={[0, 0.025, 0]}>
-              <boxGeometry args={[0.26, 0.05, 0.2]} />
-              <meshStandardMaterial color="#64748B" metalness={0.8} roughness={0.25} />
-            </mesh>
+          {/* Docked Open Laptop on Raised Ergonomic Aluminum Stand on the left (clear of corner lamp) */}
+          <group position={[-0.41, 0.754, -0.04]} rotation={[0, 0.24, 0]}>
+            <RoundedBox args={[0.26, 0.046, 0.2]} radius={0.008} smoothness={1} position={[0, 0.023, 0]} castShadow>
+              <meshStandardMaterial color="#64748B" metalness={0.78} roughness={0.26} />
+            </RoundedBox>
             <OfficeLaptop
-              position={[0, 0.05, 0]}
+              position={[0, 0.046, 0]}
               variant="terminal"
               accent={accentColor}
               screenMatRef={laptopScreenMat}
@@ -543,45 +706,46 @@ function DeskImpl({ id, position, palette }: { id: string; position: Vec3; palet
         </group>
       )}
 
-      {/* Warm Minimalist Desk Lamp */}
-      <group position={[-deskW / 2 + 0.2, 0.755, -0.24]}>
-        <mesh>
-          <cylinderGeometry args={[0.075, 0.085, 0.024, 10]} />
-          <meshStandardMaterial color="#374151" metalness={0.4} roughness={0.45} />
+      {/* Organized Articulated Brass & Charcoal Task Lamp at Back-Left Corner */}
+      <DeskLamp position={[-deskW / 2 + 0.15, 0.754, -deskD / 2 + 0.12]} rotationY={0.45} />
+
+      {/* Ceramic Coffee Mug with Handle & Espresso on Cork Coaster */}
+      <group position={[deskW / 2 - 0.21, 0.754, 0.17]}>
+        <mesh position={[0, 0.003, 0]} receiveShadow>
+          <cylinderGeometry args={[0.056, 0.058, 0.006, 20]} />
+          <meshStandardMaterial color="#A87C52" roughness={0.85} />
         </mesh>
-        <mesh position={[0, 0.19, 0]} rotation={[0.12, 0, -0.18]}>
-          <cylinderGeometry args={[0.012, 0.014, 0.38, 6]} />
-          <meshStandardMaterial color="#B48A5A" metalness={0.55} roughness={0.35} />
+        <mesh position={[0, 0.049, 0]} castShadow>
+          <cylinderGeometry args={[0.042, 0.037, 0.086, 24]} />
+          <meshStandardMaterial color={isBuilder ? '#2563EB' : '#D97757'} roughness={0.38} />
         </mesh>
-        <mesh position={[0.07, 0.36, 0.05]} rotation={[0.45, 0, -0.35]}>
-          <coneGeometry args={[0.085, 0.13, 10]} />
-          <meshStandardMaterial color="#374151" roughness={0.45} />
+        <mesh position={[0, 0.0925, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.035, 20]} />
+          <meshStandardMaterial color="#3E2723" roughness={0.25} />
+        </mesh>
+        <mesh position={[0.04, 0.05, 0]} rotation={[0, 0, -Math.PI / 2]} castShadow>
+          <torusGeometry args={[0.021, 0.0055, 8, 16, Math.PI]} />
+          <meshStandardMaterial color={isBuilder ? '#2563EB' : '#D97757'} roughness={0.38} />
         </mesh>
       </group>
 
-      {/* Ceramic Coffee Mug & Mini Desk Plant */}
-      <mesh position={[deskW / 2 - 0.22, 0.795, 0.16]}>
-        <cylinderGeometry args={[0.042, 0.036, 0.085, 10]} />
-        <meshStandardMaterial color={isBuilder ? '#2563EB' : '#D97757'} roughness={0.42} />
-      </mesh>
-      <group position={[deskW / 2 - 0.18, 0.755, -0.26]}>
-        <mesh position={[0, 0.04, 0]}>
-          <cylinderGeometry args={[0.055, 0.045, 0.08, 10]} />
-          <meshStandardMaterial color="#EFE9DF" roughness={0.65} />
-        </mesh>
-        <mesh position={[0, 0.1, 0]}>
-          <dodecahedronGeometry args={[0.055, 0]} />
-          <meshStandardMaterial color="#4D8B63" roughness={0.75} />
-        </mesh>
-      </group>
+      {/* Realistic Mini Succulent Planter at Back-Right Corner */}
+      <DeskSucculent position={[deskW / 2 - 0.18, 0.754, -deskD / 2 + 0.12]} />
 
       {/* Ergonomic Swivel Office Chair positioned in front of the desk */}
       <group position={[0, 0, 0.56]}>
         {[0, 1.25, 2.5, 3.75, 5.0].map((ang, i) => (
-          <mesh key={i} position={[Math.cos(ang) * 0.16, 0.04, Math.sin(ang) * 0.16]} rotation={[0, -ang, 0]}>
-            <boxGeometry args={[0.3, 0.028, 0.038]} />
-            <meshStandardMaterial color="#334155" metalness={0.5} roughness={0.38} />
-          </mesh>
+          <group key={i}>
+            <mesh position={[Math.cos(ang) * 0.16, 0.042, Math.sin(ang) * 0.16]} rotation={[0, -ang, 0]} castShadow>
+              <boxGeometry args={[0.3, 0.026, 0.036]} />
+              <meshStandardMaterial color="#334155" metalness={0.5} roughness={0.38} />
+            </mesh>
+            {/* Floor caster wheel */}
+            <mesh position={[Math.cos(ang) * 0.28, 0.016, Math.sin(ang) * 0.28]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.016, 0.016, 0.02, 10]} />
+              <meshStandardMaterial color="#1E293B" roughness={0.6} />
+            </mesh>
+          </group>
         ))}
         <mesh position={[0, 0.22, 0]}>
           <cylinderGeometry args={[0.034, 0.04, 0.36, 8]} />

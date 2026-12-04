@@ -459,3 +459,60 @@ export interface ConversationRecord extends ConversationSummary {
   decisionGroup: DecisionGroup | null;
   telemetry: import('./telemetry').TelemetrySnapshot;
 }
+
+export interface ApiKeyRecord {
+  id: string;
+  user_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  allowed_agents: string[];
+  rate_limit_rpm: number | null;
+  effective_rpm: number;
+  status: 'active' | 'revoked' | 'expired';
+  expires_at: number | null;
+  last_used_at: number | null;
+  last_used_ip: string | null;
+  total_requests: number;
+  total_tokens: number;
+  created_at: number;
+  updated_at: number;
+  revoked_at: number | null;
+}
+
+export interface ApiKeyListResponse {
+  keys: ApiKeyRecord[];
+  scopes: string[];
+  presets: Record<string, string[]>;
+  plan_default_rpm: number;
+}
+
+export interface ApiKeyCreateResponse {
+  key: string;
+  api_key: ApiKeyRecord;
+  rotated_from?: ApiKeyRecord | null;
+  grace_seconds?: number;
+}
+
+export interface ApiUsageLogItem {
+  id: number;
+  key_id: string;
+  method: string;
+  path: string;
+  agent_id: string | null;
+  status_code: number;
+  latency_ms: number;
+  tokens_used: number;
+  ip: string | null;
+  created_at: number;
+}
+
+export interface ApiUsageSummary {
+  total_requests: number;
+  logged_requests: number;
+  error_requests: number;
+  avg_latency_ms: number;
+  total_tokens: number;
+  top_endpoints: Array<{ path: string; count: number; avg_latency_ms: number }>;
+  recent: ApiUsageLogItem[];
+}
