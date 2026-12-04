@@ -118,6 +118,61 @@ def init_db() -> None:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_expires_at ON subscriptions(expires_at);")
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS billing_payment_methods (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    provider TEXT NOT NULL DEFAULT 'demo',
+                    mode TEXT NOT NULL DEFAULT 'demo',
+                    brand TEXT NOT NULL,
+                    last4 TEXT NOT NULL,
+                    exp_month INTEGER NOT NULL,
+                    exp_year INTEGER NOT NULL,
+                    cardholder_name TEXT NOT NULL DEFAULT '',
+                    psp_payment_method_id TEXT,
+                    is_default INTEGER NOT NULL DEFAULT 1,
+                    created_at REAL NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS billing_transactions (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    plan_id TEXT NOT NULL,
+                    billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+                    amount_cents INTEGER NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    mode TEXT NOT NULL DEFAULT 'demo',
+                    provider TEXT NOT NULL DEFAULT 'demo',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    failure_code TEXT,
+                    failure_message TEXT,
+                    payment_method_id TEXT,
+                    card_brand TEXT,
+                    card_last4 TEXT,
+                    psp_session_id TEXT,
+                    invoice_number TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS processed_webhook_events (
+                    event_id TEXT PRIMARY KEY,
+                    provider TEXT NOT NULL,
+                    received_at REAL NOT NULL
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_billing_pm_user ON billing_payment_methods(user_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_billing_tx_user ON billing_transactions(user_id, created_at DESC);")
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL DEFAULT 'local',
@@ -475,6 +530,51 @@ class SubscriptionRepository:
         return sub
 
     @staticmethod
+    def activate_paid_plan(
+        user_id: str,
+        plan_id: str,
+        duration_days: int = STANDARD_PLAN_DAYS,
+        status: str = "active",
+    ) -> dict[str, Any]:
+        """Activate a subscription plan after verified (or demo-approved) billing checkout."""
+        init_db()
+        if UserRepository.get_by_id(user_id) is None:
+            UserRepository.create(
+                user_id=user_id,
+                username=user_id,
+                email=f"{user_id}@tectonic.local",
+                password_hash="",
+            )
+
+        target_plan = plan_id.strip().lower()
+        effective_days = SubscriptionRepository.STARTER_TRIAL_DAYS if target_plan == "starter" else max(1, int(duration_days))
+        now = time.time()
+        expires = now + effective_days * 86400
+        sub_id = f"sub_{user_id}"
+
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO subscriptions (id, user_id, plan_id, status, started_at, expires_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET
+                        plan_id = excluded.plan_id,
+                        status = excluded.status,
+                        started_at = excluded.started_at,
+                        expires_at = excluded.expires_at,
+                        updated_at = excluded.updated_at
+                    """,
+                    (sub_id, user_id, target_plan, status, now, expires, now, now),
+                )
+        sub = SubscriptionRepository.get_by_user_id(user_id)
+        if sub is None:
+            raise RuntimeError(f"Failed to activate subscription record for {user_id}")
+        _cloud_sync(immediate=True)
+        return sub
+
+    @staticmethod
     def update_status(user_id: str, status: str) -> None:
         init_db()
         conn = get_connection()
@@ -486,6 +586,229 @@ class SubscriptionRepository:
                     (status, now, user_id),
                 )
         _cloud_sync(immediate=True)
+
+
+# --- BillingRepository ----------------------------------------------------------------------------
+class BillingRepository:
+    """Stores masked payment method metadata (never PAN/CVV), billing transactions, and webhook dedupe."""
+
+    @staticmethod
+    def save_payment_method(
+        *,
+        method_id: str,
+        user_id: str,
+        provider: str,
+        mode: str,
+        brand: str,
+        last4: str,
+        exp_month: int,
+        exp_year: int,
+        cardholder_name: str = "",
+        psp_payment_method_id: str | None = None,
+    ) -> dict[str, Any]:
+        init_db()
+        if UserRepository.get_by_id(user_id) is None:
+            UserRepository.create(
+                user_id=user_id,
+                username=user_id,
+                email=f"{user_id}@tectonic.local",
+                password_hash="",
+            )
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    "UPDATE billing_payment_methods SET is_default = 0 WHERE user_id = ?",
+                    (user_id,),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO billing_payment_methods (
+                        id, user_id, provider, mode, brand, last4, exp_month, exp_year,
+                        cardholder_name, psp_payment_method_id, is_default, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    """,
+                    (
+                        method_id,
+                        user_id,
+                        provider,
+                        mode,
+                        brand,
+                        last4,
+                        exp_month,
+                        exp_year,
+                        cardholder_name,
+                        psp_payment_method_id,
+                        now,
+                    ),
+                )
+        row = conn.execute("SELECT * FROM billing_payment_methods WHERE id = ?", (method_id,)).fetchone()
+        _cloud_sync(immediate=True)
+        return dict(row) if row else {}
+
+    @staticmethod
+    def list_payment_methods(user_id: str) -> list[dict[str, Any]]:
+        if not user_id:
+            return []
+        init_db()
+        conn = get_connection()
+        cur = conn.execute(
+            "SELECT * FROM billing_payment_methods WHERE user_id = ? ORDER BY is_default DESC, created_at DESC LIMIT 10",
+            (user_id,),
+        )
+        return [dict(r) for r in cur.fetchall()]
+
+    @staticmethod
+    def create_transaction(
+        *,
+        tx_id: str,
+        user_id: str,
+        plan_id: str,
+        billing_cycle: str,
+        amount_cents: int,
+        currency: str,
+        mode: str,
+        provider: str,
+        status: str,
+        invoice_number: str,
+        payment_method_id: str | None = None,
+        card_brand: str | None = None,
+        card_last4: str | None = None,
+        psp_session_id: str | None = None,
+        failure_code: str | None = None,
+        failure_message: str | None = None,
+    ) -> dict[str, Any]:
+        init_db()
+        if UserRepository.get_by_id(user_id) is None:
+            UserRepository.create(
+                user_id=user_id,
+                username=user_id,
+                email=f"{user_id}@tectonic.local",
+                password_hash="",
+            )
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO billing_transactions (
+                        id, user_id, plan_id, billing_cycle, amount_cents, currency, mode, provider,
+                        status, failure_code, failure_message, payment_method_id, card_brand, card_last4,
+                        psp_session_id, invoice_number, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        tx_id,
+                        user_id,
+                        plan_id,
+                        billing_cycle,
+                        amount_cents,
+                        currency,
+                        mode,
+                        provider,
+                        status,
+                        failure_code,
+                        failure_message,
+                        payment_method_id,
+                        card_brand,
+                        card_last4,
+                        psp_session_id,
+                        invoice_number,
+                        now,
+                        now,
+                    ),
+                )
+        row = conn.execute("SELECT * FROM billing_transactions WHERE id = ?", (tx_id,)).fetchone()
+        _cloud_sync(immediate=True)
+        return dict(row) if row else {}
+
+    @staticmethod
+    def get_transaction(tx_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        if user_id:
+            row = conn.execute(
+                "SELECT * FROM billing_transactions WHERE id = ? AND user_id = ?",
+                (tx_id, user_id),
+            ).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM billing_transactions WHERE id = ?", (tx_id,)).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def update_transaction(
+        tx_id: str,
+        *,
+        status: str,
+        failure_code: str | None = None,
+        failure_message: str | None = None,
+        payment_method_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        init_db()
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE billing_transactions
+                    SET status = ?,
+                        failure_code = ?,
+                        failure_message = ?,
+                        payment_method_id = COALESCE(?, payment_method_id),
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (status, failure_code, failure_message, payment_method_id, now, tx_id),
+                )
+        row = conn.execute("SELECT * FROM billing_transactions WHERE id = ?", (tx_id,)).fetchone()
+        _cloud_sync(immediate=True)
+        return dict(row) if row else None
+
+    @staticmethod
+    def list_transactions(user_id: str, limit: int = 25) -> list[dict[str, Any]]:
+        if not user_id:
+            return []
+        init_db()
+        conn = get_connection()
+        cur = conn.execute(
+            "SELECT * FROM billing_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+            (user_id, max(1, min(limit, 100))),
+        )
+        return [dict(r) for r in cur.fetchall()]
+
+    @staticmethod
+    def has_verified_payment(user_id: str) -> bool:
+        """True once the user has completed at least one verified/demo onboarding or upgrade payment."""
+        if not user_id:
+            return False
+        init_db()
+        conn = get_connection()
+        row = conn.execute(
+            "SELECT 1 FROM billing_transactions WHERE user_id = ? AND status = 'succeeded' LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        return row is not None
+
+    @staticmethod
+    def record_webhook_event_if_new(event_id: str, provider: str) -> bool:
+        """Idempotency guard: returns True once for a new event_id, False for replays."""
+        init_db()
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO processed_webhook_events (event_id, provider, received_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(event_id) DO NOTHING
+                    """,
+                    (event_id, provider, now),
+                )
+                return cur.rowcount > 0
 
 
 def _loads_json(raw: str | None, fallback: Any) -> Any:

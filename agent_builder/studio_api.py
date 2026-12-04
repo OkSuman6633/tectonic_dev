@@ -15,9 +15,9 @@ import os
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 
-from . import auth, entitlements
+from . import auth, billing, entitlements
 from .tools.file_manager import resolve_safe_path
 from .workspace import current_user, module_prefix, output_dir
 
@@ -183,6 +183,61 @@ async def choose_plan(body: dict = Body(...)):
 async def plan_report():
     """Account-wide plan-compliance report: live usage vs. limits, plus one report per project."""
     return entitlements.account_report(current_user())
+
+
+# --- subscription card checkout & billing history (demo simulator + PCI-SAQ-A live adapter) ----
+@router.get("/api/billing/config")
+async def billing_config():
+    """Authoritative billing pricing, Demo/Live mode config, and test card presets."""
+    return billing.get_billing_config()
+
+
+@router.get("/api/billing/history")
+async def billing_history():
+    """Saved masked payment methods (brand + last4 only) and recent subscription invoices."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    return billing.get_billing_history(uid)
+
+
+@router.post("/api/billing/checkout")
+async def billing_checkout(body: dict = Body(...)):
+    """Execute Demo card checkout or create a Live PSP checkout session (rejects raw PAN/CVV)."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.process_checkout(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/confirm-3ds")
+async def billing_confirm_3ds(body: dict = Body(...)):
+    """Complete a simulated 3D-Secure / OTP bank authentication step."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.confirm_demo_3ds(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/webhook")
+async def billing_webhook(request: Request):
+    """HMAC-SHA256 verified, replay-safe payment gateway webhook handler."""
+    raw_body = await request.body()
+    sig = (
+        request.headers.get("stripe-signature")
+        or request.headers.get("x-razorpay-signature")
+        or request.headers.get("x-tectonic-signature")
+    )
+    try:
+        return billing.handle_webhook(raw_body, sig)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
 
 
 # --- image generation for the Studio's Image window (owner-scoped, plan-gated) -------------------
