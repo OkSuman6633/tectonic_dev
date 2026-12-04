@@ -366,7 +366,7 @@ _KEY_ROTATE_PATH = re.compile(r"^/(?:v1|api)/keys/[^/]+/rotate$")
 
 # Routes permitted even when the account's subscription is expired (so the user can view & choose a plan)
 _EXPIRED_ALLOWED_PATHS = (
-    "/api/plans", "/api/plan", "/auth/me", "/auth/config",
+    "/api/plans", "/api/plan", "/api/billing", "/auth/me", "/auth/config",
     "/api/env", "/health", "/healthz", "/api/web-search",
     "/v1/plans", "/v1/plan", "/v1/me", "/v1/keys", "/api/keys",
 )
@@ -479,6 +479,9 @@ class AuthMiddleware:
         if scope["type"] == "http" and method == "OPTIONS":
             return await self.app(scope, receive, send)
         if scope["type"] == "http" and any(path == d or path.startswith(d + "/") for d in _PUBLIC_V1_DOCS):
+            return await self.app(scope, receive, send)
+        # External payment gateway webhooks authenticate via HMAC signature inside billing.handle_webhook.
+        if scope["type"] == "http" and method == "POST" and path == "/api/billing/webhook":
             return await self.app(scope, receive, send)
 
         request_id = f"req_{secrets.token_hex(8)}"

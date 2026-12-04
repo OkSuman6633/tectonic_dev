@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, AlertTriangle, Loader2, Gauge } from 'lucide-react';
-import { fmtBytes, fmtTokens, getPlanReport, type AccountReport, type ProjectReport } from '../../services/plans';
+import { CheckCircle2, AlertTriangle, CreditCard, Loader2, Gauge, Receipt } from 'lucide-react';
+import {
+  fmtBytes,
+  fmtMoney,
+  fmtTokens,
+  formatSavedMethodLabel,
+  formatTransactionMethodLabel,
+  getBillingHistory,
+  getPlanReport,
+  type AccountReport,
+  type BillingHistory,
+  type ProjectReport,
+} from '../../services/plans';
 
 /**
  * The single place where the current plan's live consumption is shown: monthly tokens and agent
@@ -53,12 +64,21 @@ const ProjectCard: React.FC<{ report: ProjectReport }> = ({ report }) => {
 
 export const PlanReportPanel: React.FC = () => {
   const [report, setReport] = useState<AccountReport | null>(null);
+  const [history, setHistory] = useState<BillingHistory | null>(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
+  const loadAll = () => {
     getPlanReport()
       .then((r) => (r ? setReport(r) : setError('Could not load the usage report.')))
       .catch(() => setError('Could not load the usage report.'));
+    getBillingHistory().then((h) => h && setHistory(h));
+  };
+
+  useEffect(() => {
+    loadAll();
+    const onBillingUpdated = () => loadAll();
+    window.addEventListener('tectonic:billing-updated', onBillingUpdated);
+    return () => window.removeEventListener('tectonic:billing-updated', onBillingUpdated);
   }, []);
 
   if (error) {
@@ -123,6 +143,79 @@ export const PlanReportPanel: React.FC = () => {
               <ProjectCard key={p.project} report={p} />
             ))}
           </div>
+        </div>
+      )}
+
+      {history && (history.payment_methods.length > 0 || history.transactions.length > 0) && (
+        <div className="space-y-2.5 border-t border-white/10 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Receipt className="h-4 w-4 text-sky-400" />
+              <h4 className="text-sm font-semibold text-slate-100">Subscription Billing &amp; Invoices</h4>
+            </div>
+            {history.payment_methods[0] && (
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-200">
+                <CreditCard className="h-3.5 w-3.5 text-sky-400" />
+                <span>{formatSavedMethodLabel(history.payment_methods[0])}</span>
+                {(!history.payment_methods[0].method_type || history.payment_methods[0].method_type === 'card') && (
+                  <span className="text-slate-400">
+                    Exp {String(history.payment_methods[0].exp_month).padStart(2, '0')}/
+                    {String(history.payment_methods[0].exp_year).slice(-2)}
+                  </span>
+                )}
+                <span
+                  className={`rounded px-1.5 py-0.2 font-mono text-[9.5px] uppercase ${
+                    history.payment_methods[0].mode === 'live'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  {history.payment_methods[0].mode}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {history.transactions.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-white/10 bg-white/[0.02]">
+              <table className="w-full min-w-[460px] text-left text-[11px]">
+                <thead className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Invoice</th>
+                    <th className="px-3 py-2">Plan</th>
+                    <th className="px-3 py-2">Method</th>
+                    <th className="px-3 py-2 text-right">Amount</th>
+                    <th className="px-3 py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.transactions.slice(0, 8).map((tx) => (
+                    <tr key={tx.id} className="border-t border-white/[0.05] text-slate-300">
+                      <td className="px-3 py-2 font-mono text-slate-200">{tx.invoice_number}</td>
+                      <td className="px-3 py-2 capitalize">
+                        {tx.plan_id} · <span className="text-slate-400">{tx.billing_cycle}</span>
+                      </td>
+                      <td className="px-3 py-2">{formatTransactionMethodLabel(tx)}</td>
+                      <td className="px-3 py-2 text-right font-mono">{fmtMoney(tx.amount_cents, tx.currency)}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            tx.status === 'succeeded'
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : tx.status === 'declined'
+                                ? 'bg-rose-500/15 text-rose-300'
+                                : 'bg-amber-500/15 text-amber-300'
+                          }`}
+                        >
+                          {tx.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

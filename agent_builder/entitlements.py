@@ -405,6 +405,21 @@ def set_plan_id(user_id: str | None, plan_id: str) -> None:
         _write_plans(store)
 
 
+def activate_paid_subscription(user_id: str | None, plan_id: str, duration_days: int = 30) -> None:
+    """Activate a subscription after verified/demo payment checkout (bypasses legacy admin-username gate)."""
+    plan_definition(plan_id)  # validate
+    pid = plan_id.strip().lower()
+    if user_id:
+        from .db import SubscriptionRepository
+
+        SubscriptionRepository.activate_paid_plan(user_id, pid, duration_days=duration_days)
+
+    with _plans_lock:
+        store = _read_plans()
+        store[user_id or "local"] = pid
+        _write_plans(store)
+
+
 def effective_plan_id(user_id: str | None) -> str:
     """The plan to enforce: the chosen one, or ``starter`` until a picker choice is made."""
     return get_plan_id(user_id) or "starter"
@@ -651,9 +666,31 @@ def agent_creation_allowed(user_id: str | None, project_name: str | None = None)
 
 
 # --- UI-facing summaries --------------------------------------------------------------------------
+_PLAN_DISPLAY_PRICES: dict[str, tuple[int, int, str, str, bool, str, int]] = {
+    "starter": (100, 100, "₹0 / 7d", "₹0 / 7d", True, "INR", 100),
+    "pro": (2900, 27600, "$29/mo", "$23/mo", True, "USD", 0),
+    "business": (9900, 94800, "$99/mo", "$79/mo", True, "USD", 0),
+    "enterprise": (0, 0, "Custom", "Custom", False, "USD", 0),
+}
+
+
 def public_plan(plan_id: str, chosen: bool) -> dict[str, Any]:
     """A single plan, shaped for the picker/compare UI (no internal fields)."""
     p = plan_definition(plan_id)
+    monthly_cents, annual_cents, monthly_label, annual_label, checkout_ready, currency, verification_cents = _PLAN_DISPLAY_PRICES.get(
+        plan_id, (0, 0, "$0", "$0", False, "USD", 0)
+    )
+    inr_monthly_cents = monthly_cents if currency == "INR" else 0
+    inr_annual_cents = annual_cents if currency == "INR" else 0
+    try:
+        from . import billing
+
+        pricing = billing.get_plan_pricing().get(plan_id)
+        if pricing:
+            inr_monthly_cents = int(pricing.get("inr_monthly_cents", inr_monthly_cents))
+            inr_annual_cents = int(pricing.get("inr_annual_cents", inr_annual_cents))
+    except Exception:
+        pass
     return {
         "id": plan_id,
         "name": p["name"],
@@ -674,6 +711,15 @@ def public_plan(plan_id: str, chosen: bool) -> dict[str, Any]:
         "private_deployment": p["private_deployment"],
         "sla": p["sla"],
         "chosen": chosen,
+        "currency": currency,
+        "verification_fee_cents": verification_cents,
+        "monthly_price_cents": monthly_cents,
+        "annual_price_cents": annual_cents,
+        "inr_monthly_price_cents": inr_monthly_cents,
+        "inr_annual_price_cents": inr_annual_cents,
+        "monthly_price_display": monthly_label,
+        "annual_price_display": annual_label,
+        "billing_checkout_available": checkout_ready,
     }
 
 
@@ -730,11 +776,13 @@ def plan_status(user_id: str | None) -> dict[str, Any]:
     max_agents = int(p["max_agents"])
 
     sub = None
+    billing_verified = True
     if user_id:
         try:
-            from .db import SubscriptionRepository
+            from .db import BillingRepository, SubscriptionRepository
 
             sub = SubscriptionRepository.get_by_user_id(user_id)
+            billing_verified = BillingRepository.has_verified_payment(user_id)
         except Exception:
             pass
 
@@ -743,6 +791,7 @@ def plan_status(user_id: str | None) -> dict[str, Any]:
     started_at = sub["started_at"] if sub else now
     expires_at = sub["expires_at"] if sub else (now + 7 * 86400)
     is_expired = sub_status == "expired" or now >= expires_at
+    requires_onboarding_checkout = bool(user_id and not is_expired and not billing_verified)
 
     return {
         "plan_id": get_plan_id(user_id),  # None until the user has chosen (the UI then shows the picker)
@@ -758,6 +807,8 @@ def plan_status(user_id: str | None) -> dict[str, Any]:
         "plan_started_at": started_at,
         "plan_expires_at": expires_at,
         "is_expired": is_expired,
+        "billing_verified": billing_verified,
+        "requires_onboarding_checkout": requires_onboarding_checkout,
         "usage": {
             "monthly_tokens": monthly_tokens(user_id),
             "monthly_quota": monthly_quota(plan_id),

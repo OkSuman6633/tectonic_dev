@@ -37,10 +37,10 @@ export function WindowFrame({ id, title, icon: Icon, accent, status, children }:
       className={`studio-window flex h-full flex-col overflow-hidden ${focused ? 'is-focused' : ''} ${flash ? 'attention' : ''}`}
     >
       <header
-        className="window-drag studio-window-header relative flex h-9 shrink-0 cursor-default items-center gap-2 border-b px-3 select-none"
+        className="window-drag studio-window-header relative flex h-9 shrink-0 cursor-default items-center gap-2 border-b px-2.5 sm:px-3 select-none"
         onDoubleClick={() => toggleMaximize(id)}
       >
-        {/* macOS traffic lights: close (to dock, no dot) · minimize (to dock) · zoom */}
+        {/* macOS traffic lights: close (to dock, no dot) · minimize (to dock) · zoom (desktop) */}
         <div className="window-controls traffic z-10 shrink-0">
           <button type="button" className="tl-close" onClick={() => close(id)} title="Close" aria-label={`Close ${title}`}>
             <X />
@@ -50,7 +50,7 @@ export function WindowFrame({ id, title, icon: Icon, accent, status, children }:
           </button>
           <button
             type="button"
-            className="tl-zoom"
+            className="tl-zoom hidden md:flex"
             onClick={() => toggleMaximize(id)}
             title={maximized ? 'Exit full size (Esc)' : 'Zoom'}
             aria-label={maximized ? `Restore ${title}` : `Maximize ${title}`}
@@ -59,14 +59,13 @@ export function WindowFrame({ id, title, icon: Icon, accent, status, children }:
           </button>
         </div>
 
-        {/* Centered title, like a native window. Width-capped so it can never
-            collide with the traffic lights on the left or the status pills on the right. */}
-        <div className="pointer-events-none absolute left-1/2 flex max-w-[46%] -translate-x-1/2 items-center justify-center gap-1.5">
+        {/* Inline title on mobile so it never overlaps controls/status; centered native title on sm+. */}
+        <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial sm:absolute sm:left-1/2 sm:max-w-[46%] sm:-translate-x-1/2 sm:justify-center">
           <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: accent }} />
           <h2 className="typo-panel-heading truncate text-[var(--studio-text)]">{title}</h2>
         </div>
 
-        {status && <div className="z-10 ml-auto flex min-w-0 items-center gap-2 overflow-hidden">{status}</div>}
+        {status && <div className="z-10 ml-auto flex max-w-[42%] sm:max-w-none shrink-0 sm:min-w-0 items-center gap-1.5 sm:gap-2 overflow-hidden">{status}</div>}
       </header>
       <div className="window-body relative min-h-0 flex-1">{children}</div>
     </motion.section>

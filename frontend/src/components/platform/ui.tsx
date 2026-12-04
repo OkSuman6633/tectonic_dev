@@ -22,10 +22,10 @@ export function Card({ title, icon: Icon, actions, children, className = '' }: {
   return (
     <section className={`rounded-xl border border-studio-border bg-studio-card p-3 ${className}`}>
       {(title || actions) && (
-        <header className="mb-2.5 flex min-h-[20px] items-center gap-2">
+        <header className="mb-2.5 flex min-h-[20px] flex-wrap items-center gap-2">
           {Icon && <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />}
           {title && <h3 className="typo-panel-heading min-w-0 truncate text-[var(--studio-text)]">{title}</h3>}
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>
+          <div className="ml-auto flex flex-wrap shrink-0 items-center gap-1.5">{actions}</div>
         </header>
       )}
       {children}
@@ -120,7 +120,7 @@ export function Select({
   };
 
   return (
-    <div ref={rootRef} className={`relative min-w-[130px] ${className}`}>
+    <div ref={rootRef} className={`relative min-w-[100px] sm:min-w-[130px] ${className}`}>
       <button
         type="button"
         disabled={disabled}

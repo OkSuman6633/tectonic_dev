@@ -2,10 +2,12 @@ import { memo, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { RoundedBox } from '@react-three/drei';
 import { useReducedMotion } from 'framer-motion';
-import { AdditiveBlending, DoubleSide, type Group, type Mesh, type MeshStandardMaterial } from 'three';
+import { AdditiveBlending, Color, DoubleSide, type Group, type Mesh, type MeshStandardMaterial } from 'three';
 import type { Vec3 } from '../officeLayout';
 import { CurvedChromePipe } from '../toolOrchestration/ServerAndCoolingHardware';
 import { getMemoryMonitorTexture, getMemoryRackFaceTexture, getMemorySectionSignTexture } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
+import { ACTIVE_YELLOW_BRIGHT } from '../officeActivity';
 
 /**
  * Reusable Context-Processing Server Rack for Short-Term Memory (STM):
@@ -33,6 +35,8 @@ const StmContextRack = memo(function StmContextRack({
   const stripMatRef = useRef<MeshStandardMaterial>(null);
   const faceTex = useMemo(() => getMemoryRackFaceTexture('stm', isDark), [isDark]);
   const [w, h, d] = size;
+  const idleStripCol = useMemo(() => new Color('#00E5FF'), []);
+  const activeStripCol = useMemo(() => new Color(ACTIVE_YELLOW_BRIGHT), []);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -42,7 +46,8 @@ const StmContextRack = memo(function StmContextRack({
       fanRef.current.rotation.y += dt * (2.6 + active * 7.5);
     }
     if (stripMatRef.current) {
-      stripMatRef.current.emissiveIntensity = 1.9 + active * (1.4 + 0.45 * Math.sin(t * 7 + phase));
+      stripMatRef.current.emissive.lerpColors(idleStripCol, activeStripCol, Math.min(1, active));
+      stripMatRef.current.emissiveIntensity = 1.15 + active * (2.1 + 0.5 * Math.sin(t * 7 + phase));
     }
   });
 
@@ -295,14 +300,14 @@ const StmOperatorConsole = memo(function StmOperatorConsole({
         <RoundedBox args={[0.56, 0.3, 0.03]} radius={0.015}>
           <meshStandardMaterial color={isDark ? '#0F172A' : '#536B83'} roughness={0.3} metalness={isDark ? 0.84 : 0.68} />
         </RoundedBox>
-        <mesh position={[0, 0, 0.018]}>
-          <planeGeometry args={[0.5, 0.24]} />
-          {screenC ? (
-            <meshStandardMaterial map={screenC} emissive="#FFFFFF" emissiveMap={screenC} emissiveIntensity={isDark ? 0.95 : 0.82} />
-          ) : (
-            <meshStandardMaterial color="#00E5FF" emissive="#00E5FF" emissiveIntensity={0.9} />
-          )}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['short_term_memory']}
+          size={[0.5, 0.24]}
+          position={[0, 0, 0.018]}
+          texture={screenC}
+          idleEmissiveIntensity={isDark ? 0.55 : 0.48}
+          fallbackEmissive="#00E5FF"
+        />
       </group>
 
       {/* Articulated Monitor Support Arms */}
@@ -323,14 +328,14 @@ const StmOperatorConsole = memo(function StmOperatorConsole({
           <RoundedBox args={[0.72, 0.56, 0.04]} radius={0.02} castShadow>
             <meshStandardMaterial color={isDark ? '#0F172A' : '#536B83'} roughness={0.3} metalness={isDark ? 0.86 : 0.68} />
           </RoundedBox>
-          <mesh position={[0, 0, 0.023]}>
-            <planeGeometry args={[0.66, 0.5]} />
-            {m.tex ? (
-              <meshStandardMaterial map={m.tex} emissive="#FFFFFF" emissiveMap={m.tex} emissiveIntensity={isDark ? 1.08 : 0.86} roughness={0.18} />
-            ) : (
-              <meshStandardMaterial color="#00E5FF" emissive="#00E5FF" emissiveIntensity={1.0} />
-            )}
-          </mesh>
+          <ReactiveScreen
+            moduleIds={['short_term_memory']}
+            size={[0.66, 0.5]}
+            position={[0, 0, 0.023]}
+            texture={m.tex}
+            idleEmissiveIntensity={isDark ? 0.58 : 0.48}
+            fallbackEmissive="#00E5FF"
+          />
         </group>
       ))}
     </group>

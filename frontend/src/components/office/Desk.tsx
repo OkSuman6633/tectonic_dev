@@ -2,10 +2,11 @@ import { memo, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { RoundedBox } from '@react-three/drei';
 import { useReducedMotion } from 'framer-motion';
-import { CanvasTexture, SRGBColorSpace, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
+import { Color, CanvasTexture, SRGBColorSpace, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
 import { STATE_STYLES, agentRole } from '../command/agentStateStyles';
 import type { Vec3 } from './officeLayout';
+import { ACTIVE_YELLOW, ACTIVE_YELLOW_BRIGHT } from './officeActivity';
 
 export interface OfficePalette {
   floor: string;
@@ -464,27 +465,32 @@ function DeskImpl({ id, position, palette }: { id: string; position: Vec3; palet
   const isBuilder = role === 'builder';
   const equipment = useMemo(() => getDeskEquipment(id), [id]);
 
+  const whiteColor = useMemo(() => new Color('#FFFFFF'), []);
+  const yellowScreenColor = useMemo(() => new Color(ACTIVE_YELLOW_BRIGHT), []);
+
   useFrame(({ clock }) => {
     const store = useTelemetryStore.getState();
     const live = store.agents[id];
     if (!live) return;
-    const isSimulating = store.isSimulating;
-    const active = isSimulating || ACTIVE.has(live.state);
+    const active = ACTIVE.has(live.state);
     const t = reducedMotion ? 0 : clock.elapsedTime;
     if (ringMat.current) {
-      ringMat.current.opacity = selected ? 0.72 : active ? 0.38 + 0.14 * Math.sin(t * 4) : hoveredRef.current ? 0.4 : 0;
+      ringMat.current.opacity = selected ? 0.78 : active ? 0.56 + 0.18 * Math.sin(t * 4.5) : hoveredRef.current ? 0.4 : 0;
     }
     if (screenMat.current) {
-      screenMat.current.emissiveIntensity = active ? 0.75 + 0.15 * Math.sin(t * 6) : 0.32;
+      screenMat.current.emissive.lerpColors(whiteColor, yellowScreenColor, active ? 0.75 : 0);
+      screenMat.current.emissiveIntensity = active ? 1.15 + 0.25 * Math.sin(t * 6) : 0.24;
     }
     if (laptopScreenMat.current) {
-      laptopScreenMat.current.emissiveIntensity = active ? 0.95 + 0.2 * Math.sin(t * 7) : 0.45;
+      laptopScreenMat.current.emissive.lerpColors(whiteColor, yellowScreenColor, active ? 0.75 : 0);
+      laptopScreenMat.current.emissiveIntensity = active ? 1.3 + 0.28 * Math.sin(t * 7) : 0.3;
     }
   });
 
   if (!agent) return null;
   const style = STATE_STYLES[agent.state];
-  const accentColor = selected ? '#2563EB' : style.color;
+  const isDeskActive = ACTIVE.has(agent.state);
+  const accentColor = selected ? '#2563EB' : isDeskActive ? ACTIVE_YELLOW : style.color;
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();

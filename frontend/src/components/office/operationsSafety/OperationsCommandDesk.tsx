@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react';
 import { RoundedBox } from '@react-three/drei';
 import type { Vec3 } from '../officeLayout';
 import { getOpsCommandMonitorTexture } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Tiny minimalist desk-accent planter matching the twin white mini-pots on the reference command desk.
@@ -197,20 +198,15 @@ export const OperationsCommandDesk = memo(function OperationsCommandDesk({
               <meshStandardMaterial color={isDark ? '#0F172A' : '#536B83'} roughness={0.28} metalness={isDark ? 0.84 : 0.68} />
             </RoundedBox>
             {/* Glowing screen facing operator (+Z) */}
-            <mesh position={[0, 0, 0.02]}>
-              <planeGeometry args={[0.69, 0.37]} />
-              {tex ? (
-                <meshStandardMaterial
-                  map={tex}
-                  emissive="#FFFFFF"
-                  emissiveMap={tex}
-                  emissiveIntensity={isDark ? 0.95 : 0.84}
-                  roughness={0.18}
-                />
-              ) : (
-                <meshStandardMaterial color={isDark ? '#041229' : '#263B52'} emissive="#00B8FF" emissiveIntensity={0.8} />
-              )}
-            </mesh>
+            <ReactiveScreen
+              moduleIds={['intent_detection', 'guardrails']}
+              size={[0.69, 0.37]}
+              position={[0, 0, 0.02]}
+              texture={tex}
+              idleEmissiveIntensity={isDark ? 0.55 : 0.46}
+              fallbackColor={isDark ? '#041229' : '#263B52'}
+              fallbackEmissive="#00B8FF"
+            />
           </group>
         );
       })}

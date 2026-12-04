@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Building2, Check, Crown, Loader2, Rocket, UserPlus, X, Zap } from 'lucide-react';
-import { choosePlan, fmtTokens, getPlans, type PlanSummary } from '../../services/plans';
+import { AlertTriangle, Building2, Check, CreditCard, Crown, Loader2, LogOut, Rocket, UserPlus, X, Zap } from 'lucide-react';
+import { choosePlan, fmtTokens, getPlans, type BillingCycle, type PlanSummary } from '../../services/plans';
 import { getUser, signOut } from '../../services/auth';
 import { ThemeToggle } from '../ThemeToggle';
+import { CheckoutModal } from './CheckoutModal';
 
 /**
  * The plan picker, used in three ways:
@@ -24,27 +25,38 @@ export const PlanPicker: React.FC<{
   embedded?: boolean;
   current?: string | null;
   expired?: boolean;
+  onboarding?: boolean;
   onClose?: () => void;
   onSelected?: () => void;
-}> = ({ embedded = false, current, expired = false, onClose, onSelected }) => {
+}> = ({ embedded = false, current, expired = false, onboarding = false, onClose, onSelected }) => {
   const [plans, setPlans] = useState<PlanSummary[] | null>(null);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [cycle, setCycle] = useState<BillingCycle>('monthly');
+  const [checkoutPlan, setCheckoutPlan] = useState<PlanSummary | null>(null);
 
   const currentUser = getUser();
   const hasAdmin = Boolean(currentUser?.username && currentUser.username.toLowerCase().includes('admin'));
 
-  useEffect(() => {
+  const reloadPlans = () =>
     getPlans()
       .then(setPlans)
       .catch((err) => setError(err.message || 'Could not load plans.'));
+
+  useEffect(() => {
+    reloadPlans();
   }, []);
 
-  const select = async (planId: string) => {
-    setBusyId(planId);
+  const select = async (p: PlanSummary) => {
+    if ((p.id === 'starter' && onboarding && !expired) || p.id === 'pro' || p.id === 'business' || p.id === 'enterprise') {
+      setError('');
+      setCheckoutPlan(p);
+      return;
+    }
+    setBusyId(p.id);
     setError('');
     try {
-      await choosePlan(planId);
+      await choosePlan(p.id);
       if (embedded) onSelected?.();
       else window.location.reload(); // load the Studio with this plan
     } catch (err: any) {
@@ -56,11 +68,29 @@ export const PlanPicker: React.FC<{
   const chosenId = current !== undefined ? current : plans?.find((p) => p.chosen)?.id;
 
   const card = (p: PlanSummary) => {
-    const chosen = p.id === chosenId;
-    const isAvailable = p.available !== false;
-    let buttonText = chosen ? 'Your plan' : p.id === 'enterprise' ? 'Contact us' : `Choose ${p.name}`;
+    const chosen = onboarding ? false : p.id === chosenId;
+    const isCheckoutPlan = p.id === 'pro' || p.id === 'business' || p.id === 'enterprise' || (p.id === 'starter' && onboarding && !expired);
+    const isAvailable = isCheckoutPlan ? true : p.available !== false;
+    const priceLabel =
+      p.id === 'starter'
+        ? '₹0 / 7d'
+        : p.id === 'enterprise'
+          ? 'Custom'
+          : cycle === 'annual'
+            ? p.annual_price_display ?? (p.id === 'business' ? '$79/mo' : '$23/mo')
+            : p.monthly_price_display ?? (p.id === 'business' ? '$99/mo' : '$29/mo');
+
+    let buttonText = chosen
+      ? 'Your plan'
+      : p.id === 'enterprise'
+        ? 'Contact sales'
+        : p.id === 'starter'
+          ? onboarding
+            ? 'Start 7-Day Trial (₹1)'
+            : `Choose ${p.name}`
+          : `Upgrade to ${p.name}`;
     if (!chosen && !isAvailable) {
-      buttonText = p.id === 'starter' ? 'Trial Expired' : 'Admin Required';
+      buttonText = p.id === 'starter' ? 'Trial Expired' : 'Unavailable';
     }
 
     return (
@@ -79,13 +109,24 @@ export const PlanPicker: React.FC<{
             Current plan
           </span>
         )}
-        <div className="mb-3 flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.06]">
-            {TIER_ICON[p.id]}
+        <div className="mb-3 flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06]">
+              {TIER_ICON[p.id]}
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-slate-100">{p.name}</div>
+              <div className="truncate text-[11px] text-slate-400">{p.tagline}</div>
+            </div>
           </div>
-          <div>
-            <div className="text-sm font-semibold text-slate-100">{p.name}</div>
-            <div className="text-[11px] text-slate-400">{p.tagline}</div>
+          <div className="shrink-0 text-right">
+            <div className="text-sm font-bold text-slate-100">{priceLabel}</div>
+            {p.id === 'starter' && (
+              <div className="text-[9.5px] text-amber-300">₹1 verify (UPI/Card)</div>
+            )}
+            {cycle === 'annual' && (p.id === 'pro' || p.id === 'business') && (
+              <div className="text-[9.5px] text-emerald-400">billed yearly</div>
+            )}
           </div>
         </div>
 
@@ -107,7 +148,7 @@ export const PlanPicker: React.FC<{
         <button
           type="button"
           disabled={chosen || busyId !== null || !isAvailable}
-          onClick={() => select(p.id)}
+          onClick={() => select(p)}
           title={!isAvailable ? (p.unavailable_reason || 'Not available') : undefined}
           className={`flex w-full items-center justify-center gap-2 rounded-xl py-2 text-sm font-semibold transition-colors disabled:opacity-60 ${
             chosen
@@ -117,7 +158,11 @@ export const PlanPicker: React.FC<{
               : 'bg-sky-400 text-[#05222E] hover:bg-sky-300'
           }`}
         >
-          {busyId === p.id ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          {busyId === p.id ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : isCheckoutPlan && p.id !== 'enterprise' && !chosen ? (
+            <CreditCard className="h-3.5 w-3.5" />
+          ) : null}
           {buttonText}
         </button>
         {!isAvailable && p.unavailable_reason && (
@@ -145,21 +190,84 @@ export const PlanPicker: React.FC<{
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-100">
-            {expired ? 'Renew or Upgrade Your Plan' : embedded ? 'Change your plan' : 'Choose your plan'}
+            {expired
+              ? 'Renew or Upgrade Your Plan'
+              : onboarding
+                ? 'Choose Your Plan & Complete Payment Verification'
+                : embedded
+                  ? 'Change your plan'
+                  : 'Choose your plan'}
           </h2>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
             {expired
-              ? 'Your Starter trial period has concluded. Choose an upgraded plan below to resume agent creation, execution, and studio operations.'
-              : "Pick the plan that fits how you want to build. You can switch anytime — there is no charge yet, and nothing you've built is lost when you change plans."}
+              ? 'Your Starter trial period has concluded. Upgrade via Razorpay (Cards, UPI, Netbanking, Wallets, EMI, Pay Later) or Demo Simulator below.'
+              : onboarding
+                ? 'Select Starter (₹0 for 7 days + refundable ₹1 verification) or upgrade to Pro/Business via Razorpay or Demo Simulator.'
+                : 'Pick a plan below. Pro and Business support Razorpay (Cards, UPI, Netbanking, Wallets, EMI, Pay Later) and Demo Simulator.'}
           </p>
         </div>
-        {embedded && !expired ? (
-          <button onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white" aria-label="Close">
-            <X className="h-4 w-4" />
-          </button>
-        ) : (
-          <ThemeToggle />
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setCycle('monthly')}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                cycle === 'monthly' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              onClick={() => setCycle('annual')}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                cycle === 'annual' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+              }`}
+            >
+              Annual (-20%)
+            </button>
+          </div>
+          {embedded && !expired ? (
+            <button onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white" aria-label="Close">
+              <X className="h-4 w-4" />
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <ThemeToggle />
+              <button
+                type="button"
+                onClick={signOut}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-2.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.1] hover:text-white"
+                title="Sign out"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile billing cycle toggle */}
+      <div className="flex sm:hidden items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
+        <button
+          type="button"
+          onClick={() => setCycle('monthly')}
+          className={`flex-1 rounded-lg py-1 font-medium transition-colors ${
+            cycle === 'monthly' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+          }`}
+        >
+          Monthly
+        </button>
+        <button
+          type="button"
+          onClick={() => setCycle('annual')}
+          className={`flex-1 rounded-lg py-1 font-medium transition-colors ${
+            cycle === 'annual' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+          }`}
+        >
+          Annual (-20%)
+        </button>
       </div>
 
       {expired && (
@@ -230,14 +338,28 @@ export const PlanPicker: React.FC<{
           </div>
         </>
       ) : null}
+
+      {checkoutPlan && (
+        <CheckoutModal
+          plan={checkoutPlan}
+          initialCycle={cycle}
+          onClose={() => setCheckoutPlan(null)}
+          onSuccess={() => {
+            setCheckoutPlan(null);
+            reloadPlans();
+            if (embedded) onSelected?.();
+            else window.location.reload();
+          }}
+        />
+      )}
     </>
   );
 
   if (embedded) return content;
 
   return (
-    <div className="h-screen w-full overflow-y-auto bg-studio-bg font-sans text-[var(--studio-text)]">
-      <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-10">{content}</div>
+    <div className="min-h-[100dvh] h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-studio-bg font-sans text-[var(--studio-text)]">
+      <div className="mx-auto w-full max-w-5xl space-y-5 sm:space-y-6 px-3 py-6 sm:px-4 sm:py-10">{content}</div>
     </div>
   );
 };

@@ -1,9 +1,8 @@
-import { memo, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { memo, useMemo } from 'react';
 import { RoundedBox } from '@react-three/drei';
-import type { MeshStandardMaterial } from 'three';
 import type { Vec3 } from '../officeLayout';
 import { getProcessMonitorTexture } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Clean Enterprise 3-Monitor Process Operator Workstation matching the reference's left desk:
@@ -14,25 +13,16 @@ import { getProcessMonitorTexture } from './textures';
 export const ProcessWorkstation = memo(function ProcessWorkstation({
   position = [-2.55, 0, 0.35],
   rotation = [0, 0.12, 0],
-  activityRef,
   isDark = true,
 }: {
   position?: Vec3;
   rotation?: [number, number, number];
-  activityRef: React.RefObject<number>;
+  activityRef?: React.RefObject<number>;
   isDark?: boolean;
 }) {
   const texL = useMemo(() => getProcessMonitorTexture('metrics', isDark), [isDark]);
   const texC = useMemo(() => getProcessMonitorTexture('radar', isDark), [isDark]);
   const texR = useMemo(() => getProcessMonitorTexture('graph', isDark), [isDark]);
-  const screenMatRef = useRef<MeshStandardMaterial>(null);
-
-  useFrame(({ clock }) => {
-    const energy = activityRef.current ?? 0;
-    if (screenMatRef.current) {
-      screenMatRef.current.emissiveIntensity = (isDark ? 1.0 : 0.84) + energy * (0.45 + 0.2 * Math.sin(clock.elapsedTime * 5.5));
-    }
-  });
 
   return (
     <group position={position} rotation={rotation}>
@@ -88,21 +78,14 @@ export const ProcessWorkstation = memo(function ProcessWorkstation({
           <RoundedBox args={[0.66, 0.44, 0.032]} radius={0.016} position={[0, 1.18, 0]} castShadow>
             <meshStandardMaterial color={isDark ? '#0F172A' : '#536B83'} roughness={0.28} metalness={isDark ? 0.82 : 0.68} />
           </RoundedBox>
-          <mesh position={[0, 1.18, 0.019]}>
-            <planeGeometry args={[0.61, 0.39]} />
-            {m.tex ? (
-              <meshStandardMaterial
-                ref={i === 1 ? screenMatRef : undefined}
-                map={m.tex}
-                emissive="#FFFFFF"
-                emissiveMap={m.tex}
-                emissiveIntensity={isDark ? 1.06 : 0.84}
-                roughness={0.18}
-              />
-            ) : (
-              <meshStandardMaterial color="#00E5FF" emissive="#00E5FF" emissiveIntensity={1.0} />
-            )}
-          </mesh>
+          <ReactiveScreen
+            moduleIds={['finops', 'auditability']}
+            size={[0.61, 0.39]}
+            position={[0, 1.18, 0.019]}
+            texture={m.tex}
+            idleEmissiveIntensity={isDark ? 0.56 : 0.46}
+            fallbackEmissive="#00E5FF"
+          />
         </group>
       ))}
 

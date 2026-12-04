@@ -92,7 +92,7 @@ export const CodeInspector: React.FC = () => {
     <div className="flex flex-col h-full bg-studio-surface/50 backdrop-blur-xl">
       {/* Top File Tab Selector & Agent Picker */}
       <div className="studio-toolbar z-20 bg-slate-100/90 dark:bg-white/[0.03] border-b border-slate-200 dark:border-white/10">
-        <div className="flex min-w-0 items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto no-scrollbar">
           {/* Agent Selector */}
           <div className="relative shrink-0">
             <button
@@ -148,7 +148,7 @@ export const CodeInspector: React.FC = () => {
         </div>
 
         {/* Action Buttons: Copy & Save */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             onClick={() => setIsEditing(!isEditing)}
             className="flex h-7 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/5 px-2.5 text-[12px] font-medium leading-none text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-100 dark:hover:bg-white/10 hover:text-slate-900 dark:hover:text-white shadow-sm dark:shadow-none"
@@ -208,9 +208,9 @@ export const CodeInspector: React.FC = () => {
           </span>
         </div>
       )}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 overflow-hidden">
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 overflow-y-auto lg:overflow-hidden">
         {/* Code Content Editor View */}
-        <div className="flex flex-col overflow-y-auto border-r border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-slate-950/90 p-3 lg:col-span-2 transition-colors">
+        <div className="flex min-h-[260px] lg:min-h-0 flex-col overflow-y-auto border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-slate-950/90 p-3 lg:col-span-2 transition-colors">
           <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/5 pb-2 text-[12px] leading-none text-slate-500 dark:text-slate-400">
             <span>File: <strong className="font-mono text-slate-800 dark:text-slate-300 font-semibold">{activeFile || 'None'}</strong></span>
             <span className="typo-status text-emerald-600 dark:text-emerald-400">Direct disk binding enabled</span>
