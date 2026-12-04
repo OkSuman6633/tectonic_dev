@@ -1,4 +1,5 @@
 import { useTelemetryStore } from '../store/useTelemetryStore';
+import { getToken } from './auth';
 import type { AgentState, JsonObject, JsonValue, TelemetryEvent } from '../types/telemetry';
 
 // Replays a scripted agent_builder run through the same reducer the live socket feeds.
@@ -58,6 +59,7 @@ const MODULES = [
   { module: 'short_term_memory', label: 'Short-Term Memory', category: 'memory', description: 'Session working memory with salience-aware overflow summarisation.' },
   { module: 'long_term_memory', label: 'Long-Term Memory', category: 'memory', description: 'Durable memory with private and shared scopes.' },
   { module: 'tool_orchestration', label: 'Tool Orchestration', category: 'execution', description: 'Executes registered tools with retries, circuit breaking and reliability scoring.' },
+  { module: 'image_generation', label: 'Image Generation', category: 'creative', description: 'Generates and edits visual assets for agent workflows.' },
 ];
 const moduleCalls: Record<string, number> = {};
 const moduleActive: Record<string, number> = {};
@@ -139,13 +141,23 @@ export async function runSimulation(): Promise<void> {
     await delegate(root, 'code_generator', 'Generate a runnable Google ADK project: agent.py, tools.py, prompt.py, .env.example.', 'Generate attendance_manager project', async () => {
       await stream('code_generator', 'Writing files…', 'thought');
       for (const file of ['agent.py', 'tools.py', 'prompt.py']) {
-        await tool('code_generator', 'write_project_file', { path: `attendance_manager/${file}` }, { status: 'success', bytes: 1200 + file.length * 97 }, 420);
+        await tool('code_generator', 'write_project_file', { path: `attendance_manager/${file}` }, { status: 'success', bytes: 1200 + file.length * 97 }, 360);
       }
       await stream('code_generator', '```python\nroot_agent = LlmAgent(\n    name="attendance_manager",\n    model=MODEL,\n    tools=[check_in, check_out, list_attendance],\n)\n```');
-      await tool('code_generator', 'verify_python_ast', { project: 'attendance_manager' }, { status: 'success', files_checked: 3 }, 300, { project_name: 'attendance_manager' });
+      await tool('code_generator', 'verify_python_ast', { project: 'attendance_manager' }, { status: 'success', ok: true, files_checked: 3 }, 320, { project_name: 'attendance_manager' });
       metrics('code_generator', 4100, 2380);
       return { status: 'success', files: 3 };
     });
+
+    await useModule(
+      root,
+      'image_generation',
+      'generate',
+      { prompt: 'Attendance Manager workspace architecture diagram', aspect_ratio: '16:9', count: 1 },
+      { count: 1, model: 'gemini-2.5-flash-image', images: [] },
+      'generated 1 image(s) with gemini-2.5-flash-image',
+      380,
+    );
 
     for (const fact of ['Store attendance in data/attendance_manager.db (SQLite).', 'Never expose employee emails in replies.']) {
       await useModule(root, 'long_term_memory', 'share', { content: fact, team: 'attendance_manager' }, { scope: 'shared:attendance_manager' }, 'stored semantic → shared:attendance_manager', 160);
@@ -196,7 +208,11 @@ export async function startSimulation(): Promise<void> {
   const store = useTelemetryStore.getState();
   if (store.status === 'open') {
     try {
-      const res = await fetch('/modules/simulate', { method: 'POST' });
+      const token = getToken();
+      const res = await fetch('/modules/simulate', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
       if (res.ok) {
         const data = (await res.json().catch(() => ({}))) as { status?: string };
         if (data.status === 'started' || data.status === 'already_running') return;
@@ -205,6 +221,11 @@ export async function startSimulation(): Promise<void> {
       /* fall back to the local replay */
     }
   }
+  await runSimulation();
+}
+
+/** 15-second guided 3D Office storytelling tour (zero LLM / API cost, replays full build + deliverables). */
+export async function startTourSimulation(): Promise<void> {
   await runSimulation();
 }
 

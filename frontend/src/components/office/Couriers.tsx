@@ -11,6 +11,7 @@ import {
   type EmployeeAppearance,
   type TaskDirective,
 } from './employeeWorkflow';
+import { resolveAgentMicroChip, type MicroChipTone } from '../studio/studioStorytelling';
 import {
   buildNavGrid,
   computeAvoidanceOffset,
@@ -126,6 +127,15 @@ interface SeatedEmployeeProps {
   recentDeliveriesRef: React.MutableRefObject<Record<string, { label: string; time: number }>>;
 }
 
+const MICRO_CHIP_STYLES: Record<MicroChipTone, string> = {
+  safety: 'border-emerald-400/70 bg-emerald-950/90 text-emerald-200 shadow-emerald-500/20',
+  code: 'border-sky-400/70 bg-slate-950/92 text-sky-200 shadow-sky-500/25',
+  tool: 'border-amber-400/70 bg-amber-950/90 text-amber-200 shadow-amber-500/20',
+  memory: 'border-purple-400/70 bg-purple-950/90 text-purple-200 shadow-purple-500/20',
+  creative: 'border-fuchsia-400/70 bg-fuchsia-950/90 text-fuchsia-200 shadow-fuchsia-500/20',
+  thinking: 'border-cyan-400/60 bg-slate-950/90 text-cyan-200 shadow-cyan-500/20',
+};
+
 const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
   id,
   layout,
@@ -171,10 +181,14 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
     statusText: string;
     taskLabel: string | null;
     completedLabel: string | null;
+    microText: string | null;
+    microTone: MicroChipTone;
   }>({
     statusText: equipment === 'laptop' ? 'Laptop workstation' : equipment === 'hybrid' ? 'Multi-screen setup' : 'Monitor workstation',
     taskLabel: null,
     completedLabel: null,
+    microText: null,
+    microTone: 'thinking',
   });
 
   const poseRef = useRef<HumanPoseInput>({
@@ -255,10 +269,25 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
       statusText = equipment === 'laptop' ? 'Ready (laptop)' : 'Ready for assignment';
     }
 
-    const tagKey = `${statusText}|${taskLabel ?? ''}|${completedLabel ?? ''}`;
+    const microChip = resolveAgentMicroChip(
+      id,
+      liveAgent,
+      store.toolCalls,
+      store.moduleCalls,
+      activeMission ? `${activeMission.label}` : null,
+      Date.now(),
+    );
+
+    const tagKey = `${statusText}|${taskLabel ?? ''}|${completedLabel ?? ''}|${microChip?.text ?? ''}|${microChip?.tone ?? ''}`;
     if (tagKey !== lastTagKey.current) {
       lastTagKey.current = tagKey;
-      setTagState({ statusText, taskLabel, completedLabel });
+      setTagState({
+        statusText,
+        taskLabel,
+        completedLabel,
+        microText: microChip?.text ?? null,
+        microTone: microChip?.tone ?? 'thinking',
+      });
     }
   });
 
@@ -296,6 +325,19 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
       onPointerCancel={hover(false)}
     >
       <HumanCharacter appearance={appearance} poseRef={poseRef} />
+
+      {/* Floating action speech micro-chip above active 3D agents */}
+      {tagState.microText && (
+        <Html position={[0, 3.62, 0]} center distanceFactor={14} zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
+          <div
+            className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold tracking-tight shadow-md backdrop-blur-md ${MICRO_CHIP_STYLES[tagState.microTone]}`}
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+            <span>{tagState.microText}</span>
+            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-0 w-0 border-x-[4px] border-x-transparent border-t-[4px] border-t-current opacity-60" />
+          </div>
+        </Html>
+      )}
 
       {/* Floating agent status card unhiding employee face and body */}
       {showTag && (

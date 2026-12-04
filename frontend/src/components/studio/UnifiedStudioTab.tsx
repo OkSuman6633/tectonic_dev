@@ -11,6 +11,9 @@ import {
 import { SimplifiedChat } from '../chat/SimplifiedChat';
 import { Office3D } from '../office/Office3D';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
+import { useAgentStudioStore } from '../../store/useAgentStudioStore';
+import { resolveStudioProgress } from './studioStorytelling';
+import { isMobileViewport } from '../../workspace/mobileWorkspaceLayout';
 import {
   computePanelDimensions,
   presetFromRatio,
@@ -43,7 +46,14 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
 
   const [isDragging, setIsDragging] = useState(false);
   const [mobileTab, setMobileTab] = useState<'chat' | 'office'>('chat');
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? isMobileViewport(window.innerWidth) : false));
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(isMobileViewport(window.innerWidth));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Telemetry counts for live executive header
   const workingCount = useTelemetryStore((s) =>
@@ -51,6 +61,28 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
   );
   const totalAgents = useTelemetryStore((s) => s.agentOrder.length);
   const isSimulating = useTelemetryStore((s) => s.isSimulating);
+  const agentOrder = useTelemetryStore((s) => s.agentOrder);
+  const agents = useTelemetryStore((s) => s.agents);
+  const toolCalls = useTelemetryStore((s) => s.toolCalls);
+  const moduleCalls = useTelemetryStore((s) => s.moduleCalls);
+  const activeRuns = useTelemetryStore((s) => s.activeRuns);
+  const builderJourney = useAgentStudioStore((s) => s.builderJourney);
+  const currentAgentPhase = useAgentStudioStore((s) => s.currentAgentPhase);
+
+  const progressRibbon = resolveStudioProgress(builderJourney, currentAgentPhase, {
+    agentOrder,
+    agents,
+    toolCalls,
+    moduleCalls,
+    activeRuns,
+    isSimulating,
+  });
+
+  useEffect(() => {
+    const onOpenOffice = () => setMobileTab('office');
+    window.addEventListener('tectonic:open-office', onOpenOffice);
+    return () => window.removeEventListener('tectonic:open-office', onOpenOffice);
+  }, []);
 
   // Handle divider drag
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
@@ -132,31 +164,58 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
       className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] select-none transition-colors"
     >
       {/* Sub-Header: Studio Context & Split Controls */}
-      <div className="z-20 flex h-10 shrink-0 items-center justify-between border-b border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-900/60 px-4 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_20px_-8px_rgba(0,0,0,0.5)] transition-colors">
+      <div className="z-20 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-900/60 px-2.5 sm:px-4 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_20px_-8px_rgba(0,0,0,0.5)] transition-colors">
         {/* Left: Branding & Status */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <div className="flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-sky-400 to-indigo-600 shadow-[0_0_12px_rgba(56,189,248,0.4)]">
               <Sparkles className="h-3 w-3 text-white" />
             </div>
-            <span className="text-[12px] font-semibold tracking-wide text-slate-800 dark:text-white">
+            <span className="hidden sm:inline text-[12px] font-semibold tracking-wide text-slate-800 dark:text-white">
               Studio Workspace
             </span>
           </div>
 
-          <span className="h-3 w-px bg-slate-200 dark:bg-white/10" />
+          <span className="hidden sm:inline h-3 w-px bg-slate-200 dark:bg-white/10" />
 
           {/* Real-time Status Badge */}
-          <div className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-            <span className="relative flex h-2 w-2">
+          <div className="flex min-w-0 items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2 sm:px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+            <span className="relative flex h-2 w-2 shrink-0">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
             </span>
             <span className="hidden sm:inline">3D Blueprint Sync</span>
-            <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
-              · {workingCount > 0 ? `${workingCount} working` : totalAgents > 0 ? `${totalAgents} ready` : 'Live'}
+            <span className="truncate font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+              <span className="hidden sm:inline">· </span>{workingCount > 0 ? `${workingCount} working` : totalAgents > 0 ? `${totalAgents} ready` : 'Live'}
             </span>
           </div>
+
+          {/* Subtle Build / Simulation Progress Ribbon */}
+          {progressRibbon && (
+            <div
+              className={`hidden md:flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-all ${
+                progressRibbon.verified
+                  ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                  : 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+              }`}
+              title={`${progressRibbon.label} (${progressRibbon.percent}%)`}
+            >
+              <span className="whitespace-nowrap">{progressRibbon.label}</span>
+              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/15">
+                <span
+                  className={`block h-full rounded-full transition-all duration-500 ${
+                    progressRibbon.verified ? 'bg-emerald-500' : 'bg-sky-500'
+                  }`}
+                  style={{ width: `${progressRibbon.percent}%` }}
+                />
+              </span>
+              {progressRibbon.badge && (
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                  → {progressRibbon.badge}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Center/Right: Layout Controls */}
@@ -249,16 +308,52 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
         </div>
       </div>
 
+      {/* Mobile Progress Ribbon strip */}
+      {progressRibbon && (
+        <div
+          className={`flex md:hidden shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px] font-medium ${
+            progressRibbon.verified
+              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+          }`}
+        >
+          <span className="truncate">{progressRibbon.label}</span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="h-1.5 w-12 overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/15">
+              <span
+                className={`block h-full rounded-full transition-all duration-500 ${
+                  progressRibbon.verified ? 'bg-emerald-500' : 'bg-sky-500'
+                }`}
+                style={{ width: `${progressRibbon.percent}%` }}
+              />
+            </span>
+            {progressRibbon.badge && (
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                → {progressRibbon.badge}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Split-Screen Content Viewport */}
-      <div className="relative flex flex-1 overflow-hidden">
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* Left Side: Simplified Architect Chat (Gemini Style) */}
         <div
-          style={{
-            width: dims.chatWidth,
-            display: dims.showChat ? 'flex' : 'none',
-          }}
+          style={
+            isMobile
+              ? undefined
+              : {
+                  width: dims.chatWidth,
+                  display: dims.showChat ? 'flex' : 'none',
+                }
+          }
           className={`relative h-full flex-col overflow-hidden border-r border-slate-200/80 dark:border-white/[0.08] transition-all duration-75 ${
-            mobileTab === 'office' ? 'hidden md:flex' : 'flex w-full md:w-auto'
+            isMobile
+              ? mobileTab === 'office'
+                ? 'hidden'
+                : 'flex w-full flex-1'
+              : 'w-full md:w-auto'
           }`}
         >
           <SimplifiedChat />
@@ -281,17 +376,25 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
 
         {/* Right Side: Blueprint 3D Office Campus */}
         <div
-          style={{
-            width: dims.officeWidth,
-            display: dims.showOffice ? 'flex' : 'none',
-          }}
+          style={
+            isMobile
+              ? undefined
+              : {
+                  width: dims.officeWidth,
+                  display: dims.showOffice ? 'flex' : 'none',
+                }
+          }
           className={`relative h-full flex-1 flex-col overflow-hidden bg-slate-900 dark:bg-slate-950 transition-all duration-75 ${
-            mobileTab === 'chat' ? 'hidden md:flex' : 'flex w-full md:w-auto'
+            isMobile
+              ? mobileTab === 'chat'
+                ? 'hidden'
+                : 'flex w-full flex-1'
+              : 'w-full md:w-auto'
           }`}
         >
-          {/* Simulation indicator positioned at bottom-right so it never collides with the responsive top HUD */}
+          {/* Simulation indicator positioned so it never collides with HUD or mobile legend */}
           {isSimulating && (
-            <div className="pointer-events-none absolute right-3 bottom-3 z-10 flex items-center gap-1.5 rounded-xl border border-cyan-400/50 bg-[#040E26]/95 px-3 py-1 text-[11px] font-mono text-cyan-300 shadow-[0_0_18px_rgba(0,180,255,0.22)]">
+            <div className="pointer-events-none absolute right-2.5 bottom-16 sm:right-3 sm:bottom-14 md:bottom-3 z-10 flex items-center gap-1.5 rounded-xl border border-cyan-400/50 bg-[#040E26]/95 px-2.5 sm:px-3 py-1 text-[11px] font-mono text-cyan-300 shadow-[0_0_18px_rgba(0,180,255,0.22)]">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-400" />
               <span>Simulation Active</span>
             </div>

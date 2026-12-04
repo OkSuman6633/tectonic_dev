@@ -6,24 +6,33 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   Building2,
   Camera,
+  CheckCircle2,
   ChevronDown,
+  Code2,
   Eye,
   EyeOff,
   Focus,
   Hand,
+  Image as ImageIcon,
   LocateFixed,
   Orbit,
   Play,
   RotateCcw,
   RotateCw,
+  Sparkles,
   Users,
   Wrench,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { shallow } from 'zustand/shallow';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
-import { startSimulation } from '../../services/telemetrySimulator';
+import { useAgentStudioStore } from '../../store/useAgentStudioStore';
+import { useWorkspaceStore } from '../../workspace/useWorkspaceStore';
+import { cancelSimulation, startSimulation, startTourSimulation } from '../../services/telemetrySimulator';
+import { getUser } from '../../services/auth';
+import { extractLiveDeliverables, type LiveDeliverable } from '../studio/studioStorytelling';
 import { AgentTelemetryPanel } from '../command/AgentTelemetryPanel';
 import { ModuleTelemetryPanel } from '../command/ModuleTelemetryPanel';
 import { STATE_STYLES } from '../command/agentStateStyles';
@@ -50,6 +59,12 @@ import { useIsDarkMode } from '../../hooks/useIsDarkMode';
 const VIEW_DIR = new Vector3(0.76, 0.64, 0.78).normalize();
 const LABELS_KEY = 'tectonic.office.employee_labels';
 export type NavInteractionMode = 'hand' | 'orbit';
+const FIRST_TOUR_KEY = 'tectonic.office.first_tour_seen.v1';
+
+function tourStorageKey(): string {
+  const uid = getUser()?.id ?? 'local';
+  return `${FIRST_TOUR_KEY}.${uid}`;
+}
 
 /** Glides the camera to frame the office, focus a selected employee or resource, switch camera views, or step 360° orbit. */
 function CameraRig({
@@ -583,9 +598,9 @@ function Hud({
   return (
     <>
       {/* Responsive Top HUD Bar: auto-adapts & wraps cleanly to any Office3D panel width without overlap */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start justify-between gap-2">
+      <div className="pointer-events-none absolute inset-x-2.5 top-2.5 sm:inset-x-3 sm:top-3 z-10 flex flex-wrap items-start justify-between gap-1.5 sm:gap-2">
         {/* Live Office Stats Pill */}
-        <div className={`pointer-events-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 ${pillSurface}`}>
+        <div className={`pointer-events-auto flex max-w-full flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-1 px-2.5 sm:px-3 py-1 sm:py-1.5 ${pillSurface}`}>
           <span className="flex items-center gap-1.5">
             <Users className={`h-3.5 w-3.5 shrink-0 ${isDark ? 'text-cyan-400' : 'text-blue-600'}`} />
             <Stat value={working} of={staff} label="agents working" color={STATE_STYLES.running.color} isDark={isDark} />
@@ -817,9 +832,9 @@ function Hud({
       </div>
 
       {/* Bottom Human Workflow Status Legend (auto-wraps cleanly inside container width) */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-end justify-start">
+      <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 sm:inset-x-3 sm:bottom-3 z-10 flex items-end justify-start">
         <div
-          className={`flex max-w-full flex-wrap items-center gap-x-3.5 gap-y-1 px-3.5 py-1.5 text-[11.5px] ${isDark ? 'text-slate-200' : 'text-slate-700'
+          className={`flex max-w-full flex-wrap items-center gap-x-2.5 sm:gap-x-3.5 gap-y-1 px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[10.5px] sm:text-[11.5px] ${isDark ? 'text-slate-200' : 'text-slate-700'
             } ${pillSurface}`}
         >
           {[
@@ -876,12 +891,125 @@ function EmptyOffice({ isDark }: { isDark: boolean }) {
         </p>
         <button
           type="button"
-          onClick={() => void startSimulation()}
+          onClick={() => void startTourSimulation()}
           className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-[12px] font-medium text-white shadow-sm hover:bg-blue-700"
         >
-          <Play className="h-3.5 w-3.5" /> Simulate office
+          <Play className="h-3.5 w-3.5" /> Watch 15s Office Tour
         </button>
       </div>
+    </div>
+  );
+}
+
+function LiveDeliverablesOverlay({ isDark }: { isDark: boolean }) {
+  const toolCalls = useTelemetryStore((s) => s.toolCalls);
+  const moduleCalls = useTelemetryStore((s) => s.moduleCalls);
+  const [dismissed, setDismissed] = useState<string[]>([]);
+
+  const deliverables = useMemo(
+    () => extractLiveDeliverables(toolCalls, moduleCalls).filter((d) => !dismissed.includes(d.id)),
+    [toolCalls, moduleCalls, dismissed],
+  );
+
+  if (deliverables.length === 0) return null;
+
+  const openDeliverable = async (item: LiveDeliverable) => {
+    if (item.kind === 'code') {
+      const studio = useAgentStudioStore.getState();
+      await studio.refreshCreatedAgents();
+      const match = useAgentStudioStore.getState().createdAgents.find((a) => a.name === item.projectName);
+      if (match) studio.setSelectedAgent(match);
+      useWorkspaceStore.getState().reveal('inspector');
+    } else {
+      useWorkspaceStore.getState().reveal('images');
+    }
+  };
+
+  return (
+    <div className="pointer-events-none absolute left-2.5 right-2.5 bottom-[68px] sm:left-auto sm:right-3 sm:bottom-14 z-20 flex sm:w-[272px] flex-col gap-2">
+      {deliverables.map((item) => (
+        <div
+          key={item.id}
+          className={`pointer-events-auto rounded-xl border p-2.5 shadow-xl backdrop-blur-xl transition-all ${
+            isDark
+              ? 'border-white/15 bg-slate-950/92 text-slate-100 shadow-black/60'
+              : 'border-slate-300/90 bg-white/95 text-slate-900 shadow-slate-900/15'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                  item.kind === 'code'
+                    ? 'bg-sky-500/15 text-sky-500 dark:text-sky-400'
+                    : 'bg-fuchsia-500/15 text-fuchsia-500 dark:text-fuchsia-400'
+                }`}
+              >
+                {item.kind === 'code' ? <Code2 className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[12px] font-semibold">{item.title}</span>
+                  {item.kind === 'code' && item.verified && (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.2 text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                      AST
+                    </span>
+                  )}
+                </div>
+                <p className={`truncate text-[10.5px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`} title={item.subtitle}>
+                  {item.subtitle}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissed((prev) => [...prev, item.id])}
+              className={`rounded p-0.5 transition-colors ${isDark ? 'text-slate-500 hover:bg-white/10 hover:text-slate-200' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'}`}
+              title="Dismiss deliverable"
+              aria-label="Dismiss deliverable"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {item.kind === 'code' && item.files.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {item.files.slice(0, 4).map((f) => (
+                <span
+                  key={f}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
+                    isDark ? 'bg-white/[0.06] text-slate-300' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {f}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {item.kind === 'image' && item.urls[0] && (
+            <img
+              src={item.urls[0]}
+              alt={item.prompt}
+              className="mt-2 h-20 w-full rounded-lg object-cover border border-white/10"
+            />
+          )}
+
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              {item.kind === 'code' ? 'code_generator' : item.model}
+            </span>
+            <button
+              type="button"
+              onClick={() => void openDeliverable(item)}
+              className="rounded-md bg-sky-500/15 hover:bg-sky-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 transition-colors"
+            >
+              {item.kind === 'code' ? 'Inspect Code' : 'Open Images'}
+            </button>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -916,8 +1044,10 @@ export function Office3D() {
   const [viewNonce, setViewNonce] = useState(0);
   const [rotateDelta, setRotateDelta] = useState<{ angle: number; nonce: number }>({ angle: 0, nonce: 0 });
   const [autoOrbit, setAutoOrbit] = useState(false);
+  const [tourBanner, setTourBanner] = useState(false);
 
   const empty = useTelemetryStore((s) => s.agentOrder.length === 0 && s.moduleOrder.length === 0);
+  const isSimulating = useTelemetryStore((s) => s.isSimulating);
   const selectedAgentId = useTelemetryStore((s) => s.selectedAgentId);
   const selectedModuleId = useTelemetryStore((s) => s.selectedModuleId);
   const hasFocus = !!(selectedAgentId || selectedModuleId);
@@ -1043,6 +1173,39 @@ export function Office3D() {
     };
   }, []);
 
+  // First-login live Office Activity Tour: runs once automatically when a new user lands in an empty office
+  useEffect(() => {
+    if (!empty || isSimulating) return;
+    let seen = false;
+    try {
+      seen = localStorage.getItem(tourStorageKey()) === '1';
+    } catch {
+      seen = true;
+    }
+    if (seen) return;
+
+    const timer = window.setTimeout(() => {
+      const s = useTelemetryStore.getState();
+      if (s.agentOrder.length > 0 || s.moduleOrder.length > 0 || s.isSimulating) return;
+      try {
+        localStorage.setItem(tourStorageKey(), '1');
+      } catch {
+        /* ignore */
+      }
+      setTourBanner(true);
+      void startTourSimulation();
+    }, 550);
+
+    return () => window.clearTimeout(timer);
+  }, [empty, isSimulating]);
+
+  useEffect(() => {
+    if (!isSimulating && tourBanner) {
+      const doneTimer = window.setTimeout(() => setTourBanner(false), 3500);
+      return () => window.clearTimeout(doneTimer);
+    }
+  }, [isSimulating, tourBanner]);
+
   const studioBackdrop = isDark
     ? 'radial-gradient(ellipse at 50% 35%, #071536 0%, #040B1D 60%, #020614 100%)'
     : 'radial-gradient(ellipse at 50% 40%, #FAF7F2 0%, #EFE8DD 55%, #E2D7C5 100%)';
@@ -1141,7 +1304,47 @@ export function Office3D() {
         toggleLabels={toggleLabels}
         isDark={isDark}
       />
+      {tourBanner && (
+        <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3">
+          <div
+            className={`pointer-events-auto flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-[11.5px] font-medium shadow-xl backdrop-blur-xl ${
+              isDark
+                ? 'border-cyan-400/40 bg-slate-950/92 text-cyan-200'
+                : 'border-blue-300 bg-white/95 text-slate-800'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
+            <span>
+              {isSimulating
+                ? 'Live Office Activity Tour · Watching agents collaborate across Guardrails, Memory & Codegen'
+                : 'Office Tour Complete · Pick a Launchpad card to start'}
+            </span>
+            {isSimulating ? (
+              <button
+                type="button"
+                onClick={() => {
+                  cancelSimulation();
+                  setTourBanner(false);
+                }}
+                className="rounded-full bg-rose-500/15 hover:bg-rose-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-rose-500 dark:text-rose-300"
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setTourBanner(false)}
+                className="rounded-full p-0.5 hover:bg-white/10"
+                aria-label="Dismiss tour banner"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {empty && <EmptyOffice isDark={isDark} />}
+      <LiveDeliverablesOverlay isDark={isDark} />
       <AgentTelemetryPanel host="office" />
       <ModuleTelemetryPanel host="office" />
     </div>
