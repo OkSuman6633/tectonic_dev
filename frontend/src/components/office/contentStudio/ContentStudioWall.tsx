@@ -10,6 +10,7 @@ import {
   getContentFeatureWallTexture,
   type ContentStudioSnapshot,
 } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Sample live Creative AI / PromptOps telemetry directly from `useTelemetryStore`.
@@ -192,21 +193,16 @@ export const ContentStudioWall = memo(function ContentStudioWall({
         </mesh>
 
         {/* Live Dynamic Content Studio – RCP Main Screen Surface */}
-        <mesh position={[0, centerY, 0.264]}>
-          <planeGeometry args={[frameW - 0.58, frameH - 0.56]} />
-          {texture ? (
-            <meshStandardMaterial
-              map={texture}
-              emissive="#FFFFFF"
-              emissiveMap={texture}
-              emissiveIntensity={0.96}
-              roughness={0.18}
-              metalness={0.16}
-            />
-          ) : (
-            <meshStandardMaterial color="#07142C" emissive="#00B8FF" emissiveIntensity={0.8} />
-          )}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['image_generation', 'promptops']}
+          size={[frameW - 0.58, frameH - 0.56]}
+          position={[0, centerY, 0.264]}
+          texture={texture}
+          idleEmissiveIntensity={0.56}
+          fallbackColor="#07142C"
+          fallbackEmissive="#00B8FF"
+          rimThickness={0.045}
+        />
       </group>
 
       {/* ================================================================= */}
@@ -238,21 +234,16 @@ export const ContentStudioWall = memo(function ContentStudioWall({
         </mesh>
 
         {/* Crisp Feature List Display Panel */}
-        <mesh position={[0, 1.9, 0.186]}>
-          <planeGeometry args={[1.82, 2.82]} />
-          {featureTex ? (
-            <meshStandardMaterial
-              map={featureTex}
-              emissive="#FFFFFF"
-              emissiveMap={featureTex}
-              emissiveIntensity={0.95}
-              roughness={0.18}
-              metalness={0.18}
-            />
-          ) : (
-            <meshStandardMaterial color="#07142C" emissive="#A855F7" emissiveIntensity={0.8} />
-          )}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['image_generation', 'promptops']}
+          size={[1.82, 2.82]}
+          position={[0, 1.9, 0.186]}
+          texture={featureTex}
+          idleEmissiveIntensity={0.54}
+          fallbackColor="#07142C"
+          fallbackEmissive="#A855F7"
+          rimThickness={0.036}
+        />
       </group>
     </group>
   );

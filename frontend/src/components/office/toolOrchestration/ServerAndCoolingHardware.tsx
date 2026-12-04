@@ -19,6 +19,7 @@ import {
   getHazardDoorTexture,
   getHoloWallTexture,
 } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Smooth 3D Brushed-Chrome Cooling Pipe constructed from a CatmullRomCurve3 TubeGeometry
@@ -709,14 +710,17 @@ export const HolographicMonitoringWall = memo(function HolographicMonitoringWall
   return (
     <group position={position}>
       {/* Main Widescreen Translucent Holographic Cyan Display */}
-      <mesh>
-        <planeGeometry args={[4.45, 2.22]} />
-        {wallTex ? (
-          <meshBasicMaterial map={wallTex} transparent opacity={0.94} side={DoubleSide} />
-        ) : (
-          <meshBasicMaterial color="#00E5FF" transparent opacity={0.75} side={DoubleSide} />
-        )}
-      </mesh>
+      <ReactiveScreen
+        moduleIds={['tool_orchestration', 'connectors', 'external_connectors']}
+        size={[4.45, 2.22]}
+        texture={wallTex}
+        idleEmissiveIntensity={isDark ? 0.55 : 0.45}
+        fallbackEmissive="#00E5FF"
+        transparent
+        opacity={0.94}
+        side={DoubleSide}
+        rimThickness={0.045}
+      />
 
       {/* Crisp Glowing Cyan Perimeter Frame Bars */}
       {[

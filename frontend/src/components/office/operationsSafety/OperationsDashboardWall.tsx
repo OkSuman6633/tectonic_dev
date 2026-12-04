@@ -6,6 +6,7 @@ import { CanvasTexture, SRGBColorSpace, type MeshStandardMaterial } from 'three'
 import { useTelemetryStore } from '../../../store/useTelemetryStore';
 import type { Vec3 } from '../officeLayout';
 import { drawOpsDashboard, type OpsDashboardSnapshot } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Compute live Operations Status, Agent Health, Performance %, and Safety Overview
@@ -204,21 +205,16 @@ export const OperationsDashboardWall = memo(function OperationsDashboardWall({
       </mesh>
 
       {/* Live Dynamic Operations & Safety Dashboard Display Surface */}
-      <mesh position={[0, centerY, 0.252]}>
-        <planeGeometry args={[frameW - 0.56, frameH - 0.54]} />
-        {texture ? (
-          <meshStandardMaterial
-            map={texture}
-            emissive="#FFFFFF"
-            emissiveMap={texture}
-            emissiveIntensity={0.96}
-            roughness={0.18}
-            metalness={0.16}
-          />
-        ) : (
-          <meshStandardMaterial color="#061530" emissive="#00B8FF" emissiveIntensity={0.8} />
-        )}
-      </mesh>
+      <ReactiveScreen
+        moduleIds={['guardrails', 'intent_detection']}
+        size={[frameW - 0.56, frameH - 0.54]}
+        position={[0, centerY, 0.252]}
+        texture={texture}
+        idleEmissiveIntensity={0.56}
+        fallbackColor="#061530"
+        fallbackEmissive="#00B8FF"
+        rimThickness={0.045}
+      />
     </group>
   );
 });

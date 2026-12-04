@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { ACESFilmicToneMapping, MOUSE, TOUCH, Vector3, type Material, type Mesh, type Texture } from 'three';
+import { ACESFilmicToneMapping, Color, MOUSE, TOUCH, Vector3, type Material, type Mesh, type PointLight, type Texture } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   Building2,
@@ -16,10 +16,8 @@ import {
   Image as ImageIcon,
   LocateFixed,
   Orbit,
-  Play,
   RotateCcw,
   RotateCw,
-  Sparkles,
   Users,
   Wrench,
   X,
@@ -30,8 +28,6 @@ import { shallow } from 'zustand/shallow';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
 import { useAgentStudioStore } from '../../store/useAgentStudioStore';
 import { useWorkspaceStore } from '../../workspace/useWorkspaceStore';
-import { cancelSimulation, startSimulation, startTourSimulation } from '../../services/telemetrySimulator';
-import { getUser } from '../../services/auth';
 import { extractLiveDeliverables, type LiveDeliverable } from '../studio/studioStorytelling';
 import { AgentTelemetryPanel } from '../command/AgentTelemetryPanel';
 import { ModuleTelemetryPanel } from '../command/ModuleTelemetryPanel';
@@ -54,16 +50,92 @@ import {
 } from './officeCamera';
 import { ExternalCampus, type CampusActivityRefs } from './ExternalCampus';
 import { useIsDarkMode } from '../../hooks/useIsDarkMode';
+import { ActiveWorkflowArcs } from './ActiveWorkflowArcs';
+import { CampusActivityContext } from './ActiveScreenHighlight';
+import { ACTIVE_YELLOW, ACTIVE_YELLOW_BRIGHT, isZoneActivelyWorking } from './officeActivity';
+import type { CampusZoneKind } from './officeLayout';
 
 /** Warm isometric 3/4 room camera vector matching diorama framing with full campus visibility. */
 const VIEW_DIR = new Vector3(0.76, 0.64, 0.78).normalize();
 const LABELS_KEY = 'tectonic.office.employee_labels';
 export type NavInteractionMode = 'hand' | 'orbit';
-const FIRST_TOUR_KEY = 'tectonic.office.first_tour_seen.v1';
 
-function tourStorageKey(): string {
-  const uid = getUser()?.id ?? 'local';
-  return `${FIRST_TOUR_KEY}.${uid}`;
+const ZONE_LIGHTS: Array<{
+  kind: Exclude<CampusZoneKind, 'command'>;
+  zoneId: string;
+  position: [number, number, number];
+  idleColor: string;
+}> = [
+  { kind: 'memory', zoneId: 'knowledge-zone', position: [0.0, 4.4, -20.2], idleColor: '#C084FC' },
+  { kind: 'hub', zoneId: 'operations-zone', position: [-16.3, 4.0, -18.0], idleColor: '#00E5FF' },
+  { kind: 'process', zoneId: 'process-zone', position: [16.1, 4.0, -18.0], idleColor: '#F472B6' },
+  { kind: 'content', zoneId: 'content-zone', position: [-22.8, 3.8, 1.8], idleColor: '#38BDF8' },
+  { kind: 'tools', zoneId: 'tooling-zone', position: [22.8, 3.8, 1.8], idleColor: '#FBBF24' },
+];
+
+/** Keeps platform lights calm while idle and shifts them toward radiant yellow when active. */
+function ZoneDynamicLights({
+  layout,
+  activityRef,
+  isDark,
+}: {
+  layout: OfficeLayout;
+  activityRef: React.RefObject<CampusActivityRefs>;
+  isDark: boolean;
+}) {
+  const lightRefs = useRef<(PointLight | null)[]>([]);
+  const blendRefs = useRef<number[]>(ZONE_LIGHTS.map(() => 0));
+  const idleColors = useMemo(() => ZONE_LIGHTS.map((z) => new Color(z.idleColor)), []);
+  const yellowColor = useMemo(() => new Color(ACTIVE_YELLOW_BRIGHT), []);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const s = useTelemetryStore.getState();
+    const now = Date.now();
+    const snapshot = {
+      agents: s.agents,
+      agentOrder: s.agentOrder,
+      modules: s.modules,
+      moduleOrder: s.moduleOrder,
+      toolCalls: s.toolCalls,
+      moduleCalls: s.moduleCalls,
+      packets: s.packets,
+    };
+
+    for (let i = 0; i < ZONE_LIGHTS.length; i++) {
+      const cfg = ZONE_LIGHTS[i];
+      const active =
+        isZoneActivelyWorking(cfg.kind, snapshot, layout, now, activityRef.current?.activeModules) ||
+        Boolean(activityRef.current?.activeZones.has(cfg.zoneId));
+
+      blendRefs.current[i] += ((active ? 1 : 0) - blendRefs.current[i]) * Math.min(1, dt * 6);
+      const b = blendRefs.current[i];
+      const light = lightRefs.current[i];
+      if (!light) continue;
+      light.color.lerpColors(idleColors[i], yellowColor, b * 0.85);
+      const baseIntensity = isDark ? 1.65 : 1.05;
+      const activeIntensity = isDark ? 4.4 : 2.85;
+      light.intensity = baseIntensity + b * (activeIntensity - baseIntensity);
+    }
+  });
+
+  return (
+    <>
+      {ZONE_LIGHTS.map((cfg, i) => (
+        <pointLight
+          key={cfg.zoneId}
+          ref={(el) => {
+            lightRefs.current[i] = el;
+          }}
+          position={cfg.position}
+          color={cfg.idleColor}
+          intensity={isDark ? 1.65 : 1.05}
+          distance={26}
+          decay={2}
+        />
+      ))}
+    </>
+  );
 }
 
 /** Glides the camera to frame the office, focus a selected employee or resource, switch camera views, or step 360° orbit. */
@@ -381,14 +453,16 @@ function Scene({
     });
   }, [gl, scene, layout, isDark]);
 
-  // Shared campus activity refs passed to Couriers (writer) and ExternalCampus (reader)
+  // Shared campus activity refs passed to Couriers (writer) and ExternalCampus / Station / ActiveWorkflowArcs (readers)
   const activityRef = useRef<CampusActivityRefs>({
     activeBridges: new Set(),
     activeZones: new Set(),
+    activeModules: new Set(),
+    activeLinks: [],
   });
 
   const bounds = useMemo(() => computeCampusPanBounds(layout), [layout]);
-  const bgColor = isDark ? '#040B1A' : '#EDE6DB';
+  const bgColor = isDark ? '#030816' : '#ECE5DA';
   // Keep atmospheric fog far beyond campus edges so distant modules stay clear while panning
   const fogArgs: [string, number, number] = [
     bgColor,
@@ -397,19 +471,19 @@ function Scene({
   ];
 
   return (
-    <>
+    <CampusActivityContext.Provider value={activityRef}>
       {/* Background & atmospheric depth adapting to Light & Dark theme */}
       <color attach="background" args={[bgColor]} />
       <fog attach="fog" args={fogArgs} />
 
-      {/* Campus ambient and hemisphere lighting */}
-      <ambientLight intensity={isDark ? 0.68 : 0.88} color={isDark ? '#DCEBFF' : '#FFFBF5'} />
-      <hemisphereLight args={[isDark ? '#1E293B' : '#FFFDF7', isDark ? '#020617' : '#D1C4B2', isDark ? 0.85 : 0.95]} />
+      {/* Campus ambient and hemisphere lighting — calmer baseline so active yellow elements pop effortlessly */}
+      <ambientLight intensity={isDark ? 0.52 : 0.78} color={isDark ? '#CFE0FF' : '#FFFBF5'} />
+      <hemisphereLight args={[isDark ? '#1E293B' : '#FFFDF7', isDark ? '#020617' : '#C8BBA8', isDark ? 0.68 : 0.85]} />
 
       {/* Main directional light casting crisp architectural shadows */}
       <directionalLight
         position={[layout.center[0] - 16, 28, layout.center[2] - 14]}
-        intensity={isDark ? 1.85 : 2.15}
+        intensity={isDark ? 1.72 : 2.02}
         color={isDark ? '#F8FAFC' : '#FFF7E6'}
         castShadow
         shadow-mapSize={[2048, 2048]}
@@ -425,27 +499,18 @@ function Scene({
       {/* Cool secondary rim/fill light from opposite campus quadrant */}
       <directionalLight
         position={[layout.center[0] + 20, 16, layout.center[2] + 18]}
-        intensity={isDark ? 0.62 : 0.65}
+        intensity={isDark ? 0.52 : 0.56}
         color={isDark ? '#38BDF8' : '#E0EDFF'}
       />
 
       {/* Warm natural interior pendant & lounge lights preserving the cozy human office */}
-      <pointLight position={[-7.2, 3.2, -6.4]} color="#FFE8B8" intensity={isDark ? 1.2 : 0.85} distance={16} decay={2} />
-      <pointLight position={[7.4, 3.2, -6.4]} color="#FFE8B8" intensity={isDark ? 1.2 : 0.85} distance={16} decay={2} />
-      <pointLight position={[-7.5, 2.2, 7.2]} color="#FFDDA1" intensity={isDark ? 1.0 : 0.75} distance={12} decay={2} />
-      <pointLight position={[0.0, 3.4, 0.0]} color="#FFF7ED" intensity={isDark ? 1.1 : 0.9} distance={18} decay={2} />
+      <pointLight position={[-7.2, 3.2, -6.4]} color="#FFE8B8" intensity={isDark ? 1.05 : 0.78} distance={16} decay={2} />
+      <pointLight position={[7.4, 3.2, -6.4]} color="#FFE8B8" intensity={isDark ? 1.05 : 0.78} distance={16} decay={2} />
+      <pointLight position={[-7.5, 2.2, 7.2]} color="#FFDDA1" intensity={isDark ? 0.88 : 0.68} distance={12} decay={2} />
+      <pointLight position={[0.0, 3.4, 0.0]} color="#FFF7ED" intensity={isDark ? 0.95 : 0.82} distance={18} decay={2} />
 
-      {/* Domain-specific glowing point lights illuminating each external facility platform */}
-      {/* 1. DATA & KNOWLEDGE / MEMORY (Purple) */}
-      <pointLight position={[0.0, 4.4, -20.2]} color="#C084FC" intensity={isDark ? 3.4 : 1.95} distance={26} decay={2} />
-      {/* 2. OPERATIONS & SAFETY (Electric Cyan) */}
-      <pointLight position={[-22.5, 4.0, -16.2]} color="#00E5FF" intensity={isDark ? 2.9 : 1.85} distance={24} decay={2} />
-      {/* 3. PROCESSING & GOVERNANCE / PROCESS STUDIO (Magenta / Pink) */}
-      <pointLight position={[22.5, 4.0, -16.2]} color="#F472B6" intensity={isDark ? 3.1 : 1.85} distance={24} decay={2} />
-      {/* 4. PROMPTOPS & CREATIVE AI / CONTENT STUDIO (Cyan / Sky-Blue) */}
-      <pointLight position={[-22.8, 3.8, 1.8]} color="#38BDF8" intensity={isDark ? 2.8 : 1.75} distance={24} decay={2} />
-      {/* 5. TOOL ORCHESTRATION (Golden Amber) */}
-      <pointLight position={[22.8, 3.8, 1.8]} color="#FBBF24" intensity={isDark ? 3.3 : 1.95} distance={24} decay={2} />
+      {/* Domain-specific platform lights that stay calm when idle and illuminate bright yellow when active */}
+      <ZoneDynamicLights layout={layout} activityRef={activityRef} isDark={isDark} />
 
       {/* Surrounding Futuristic External AI Infrastructure Campus (adapts to Dark & Light) */}
       <ExternalCampus layout={layout} activityRef={activityRef} isDark={isDark} />
@@ -473,6 +538,9 @@ function Scene({
 
       {/* Living Articulated Human Employees with A* Pathfinding & Real Telemetry Workflows */}
       <Couriers layout={layout} showLabels={showLabels} activityRef={activityRef} />
+
+      {/* Dynamic glowing yellow dotted aerial arcs linking active agents to active modules */}
+      <ActiveWorkflowArcs layout={layout} activityRef={activityRef} isDark={isDark} />
 
       <OrbitControls
         makeDefault
@@ -517,7 +585,7 @@ function Scene({
         viewNonce={viewNonce}
         rotateDelta={rotateDelta}
       />
-    </>
+    </CampusActivityContext.Provider>
   );
 }
 
@@ -756,18 +824,6 @@ function Hud({
           <div className={`flex flex-wrap items-center gap-0.5 p-0.5 ${pillSurface}`}>
             <button
               type="button"
-              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium transition-colors ${isDark
-                ? 'text-cyan-400 hover:bg-white/10 hover:text-cyan-200'
-                : 'text-blue-700 hover:bg-blue-50 hover:text-blue-900'
-                }`}
-              onClick={() => void startSimulation()}
-              title="Simulate an employee workflow across the office"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>Simulate</span>
-            </button>
-            <button
-              type="button"
               className={iconBtn}
               onClick={onZoomIn}
               title="Zoom in (+)"
@@ -819,14 +875,14 @@ function Hud({
             type="button"
             className={`${pillSurface} ${pillBtn} h-8`}
             onClick={toggleLabels}
-            title={showLabels ? 'Show employee tags only on hover or active tasks' : 'Always show all employee tags'}
+            title={showLabels ? 'Hide idle labels (show active only)' : 'Show all agent & module labels'}
           >
             {showLabels ? (
               <Eye className={`h-3.5 w-3.5 shrink-0 ${isDark ? 'text-cyan-400' : 'text-blue-600'}`} />
             ) : (
               <EyeOff className={`h-3.5 w-3.5 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
             )}
-            <span className="whitespace-nowrap">Labels: {showLabels ? 'always' : 'on hover'}</span>
+            <span className="whitespace-nowrap">Labels: {showLabels ? 'All' : 'Active only'}</span>
           </button>
         </div>
       </div>
@@ -837,6 +893,10 @@ function Hud({
           className={`flex max-w-full flex-wrap items-center gap-x-2.5 sm:gap-x-3.5 gap-y-1 px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[10.5px] sm:text-[11.5px] ${isDark ? 'text-slate-200' : 'text-slate-700'
             } ${pillSurface}`}
         >
+          <span className="flex items-center gap-1.5 whitespace-nowrap font-semibold">
+            <span className="h-2.5 w-2.5 rounded-full shadow-[0_0_8px_#FACC15]" style={{ background: ACTIVE_YELLOW }} />
+            Active highlight &amp; link
+          </span>
           {[
             { label: 'Thinking', color: '#EAB308' },
             { label: 'Calling tool', color: '#2563EB' },
@@ -889,13 +949,6 @@ function EmptyOffice({ isDark }: { isDark: boolean }) {
         <p className={`typo-secondary mt-1 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
           Employees take their desks as agents come online and walk to specialized workstations as tasks execute.
         </p>
-        <button
-          type="button"
-          onClick={() => void startTourSimulation()}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-[12px] font-medium text-white shadow-sm hover:bg-blue-700"
-        >
-          <Play className="h-3.5 w-3.5" /> Watch 15s Office Tour
-        </button>
       </div>
     </div>
   );
@@ -1044,10 +1097,8 @@ export function Office3D() {
   const [viewNonce, setViewNonce] = useState(0);
   const [rotateDelta, setRotateDelta] = useState<{ angle: number; nonce: number }>({ angle: 0, nonce: 0 });
   const [autoOrbit, setAutoOrbit] = useState(false);
-  const [tourBanner, setTourBanner] = useState(false);
 
   const empty = useTelemetryStore((s) => s.agentOrder.length === 0 && s.moduleOrder.length === 0);
-  const isSimulating = useTelemetryStore((s) => s.isSimulating);
   const selectedAgentId = useTelemetryStore((s) => s.selectedAgentId);
   const selectedModuleId = useTelemetryStore((s) => s.selectedModuleId);
   const hasFocus = !!(selectedAgentId || selectedModuleId);
@@ -1173,39 +1224,6 @@ export function Office3D() {
     };
   }, []);
 
-  // First-login live Office Activity Tour: runs once automatically when a new user lands in an empty office
-  useEffect(() => {
-    if (!empty || isSimulating) return;
-    let seen = false;
-    try {
-      seen = localStorage.getItem(tourStorageKey()) === '1';
-    } catch {
-      seen = true;
-    }
-    if (seen) return;
-
-    const timer = window.setTimeout(() => {
-      const s = useTelemetryStore.getState();
-      if (s.agentOrder.length > 0 || s.moduleOrder.length > 0 || s.isSimulating) return;
-      try {
-        localStorage.setItem(tourStorageKey(), '1');
-      } catch {
-        /* ignore */
-      }
-      setTourBanner(true);
-      void startTourSimulation();
-    }, 550);
-
-    return () => window.clearTimeout(timer);
-  }, [empty, isSimulating]);
-
-  useEffect(() => {
-    if (!isSimulating && tourBanner) {
-      const doneTimer = window.setTimeout(() => setTourBanner(false), 3500);
-      return () => window.clearTimeout(doneTimer);
-    }
-  }, [isSimulating, tourBanner]);
-
   const studioBackdrop = isDark
     ? 'radial-gradient(ellipse at 50% 35%, #071536 0%, #040B1D 60%, #020614 100%)'
     : 'radial-gradient(ellipse at 50% 40%, #FAF7F2 0%, #EFE8DD 55%, #E2D7C5 100%)';
@@ -1304,45 +1322,6 @@ export function Office3D() {
         toggleLabels={toggleLabels}
         isDark={isDark}
       />
-      {tourBanner && (
-        <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3">
-          <div
-            className={`pointer-events-auto flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-[11.5px] font-medium shadow-xl backdrop-blur-xl ${
-              isDark
-                ? 'border-cyan-400/40 bg-slate-950/92 text-cyan-200'
-                : 'border-blue-300 bg-white/95 text-slate-800'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
-            <span>
-              {isSimulating
-                ? 'Live Office Activity Tour · Watching agents collaborate across Guardrails, Memory & Codegen'
-                : 'Office Tour Complete · Pick a Launchpad card to start'}
-            </span>
-            {isSimulating ? (
-              <button
-                type="button"
-                onClick={() => {
-                  cancelSimulation();
-                  setTourBanner(false);
-                }}
-                className="rounded-full bg-rose-500/15 hover:bg-rose-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-rose-500 dark:text-rose-300"
-              >
-                Stop
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setTourBanner(false)}
-                className="rounded-full p-0.5 hover:bg-white/10"
-                aria-label="Dismiss tour banner"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
       {empty && <EmptyOffice isDark={isDark} />}
       <LiveDeliverablesOverlay isDark={isDark} />
       <AgentTelemetryPanel host="office" />

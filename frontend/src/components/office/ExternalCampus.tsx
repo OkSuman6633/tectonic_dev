@@ -21,11 +21,14 @@ import { MemoryInfrastructureHardware } from './MemoryInfrastructureHardware';
 import { ProcessStudioHardware } from './ProcessStudioHardware';
 import { OperationsSafetyHardware } from './OperationsSafetyHardware';
 import { ContentStudioHardware } from './ContentStudioHardware';
+import { ACTIVE_YELLOW, ACTIVE_YELLOW_BRIGHT, isZoneActivelyWorking } from './officeActivity';
 
 /** Shared mutable activity sets updated inside useFrame by EmployeeWorkforce (zero per-frame React re-renders). */
 export interface CampusActivityRefs {
   activeBridges: Set<string>;
   activeZones: Set<string>;
+  activeModules: Set<string>;
+  activeLinks: Array<{ agentId: string; moduleId: string; label: string }>;
 }
 
 const SUB_GRID_Y = -0.005;
@@ -440,13 +443,13 @@ const FuturisticBridge = memo(function FuturisticBridge({
   useFrame(({ clock }) => {
     const active = Boolean(activityRef.current?.activeBridges.has(bridge.id));
     const t = reducedMotion ? 0 : clock.elapsedTime;
-    const speed = active ? 0.62 : 0.24;
+    const speed = active ? 0.68 : 0.16;
 
     if (stripMatRef.current) {
-      stripMatRef.current.emissiveIntensity = active ? 2.5 + 0.6 * Math.sin(t * 7) : 1.35;
+      stripMatRef.current.emissiveIntensity = active ? 2.4 + 0.6 * Math.sin(t * 7) : 0.52;
     }
     if (portalMatRef.current) {
-      portalMatRef.current.emissiveIntensity = active ? 2.4 + 0.5 * Math.sin(t * 6) : 1.3;
+      portalMatRef.current.emissiveIntensity = active ? 2.3 + 0.5 * Math.sin(t * 6) : 0.55;
     }
 
     for (let i = 0; i < particles.length; i++) {
@@ -454,8 +457,8 @@ const FuturisticBridge = memo(function FuturisticBridge({
       if (!m) continue;
       const u = (particles[i] + t * speed) % 1;
       m.position.z = (u - 0.5) * (geom.fullLen - 0.4);
-      const s = active ? 1.4 : 0.95;
-      m.scale.set(s, s, active ? 1.8 : 1.15);
+      const s = active ? 1.45 : 0.72;
+      m.scale.set(s, s, active ? 1.85 : 0.88);
     }
   });
 
@@ -502,7 +505,7 @@ const FuturisticBridge = memo(function FuturisticBridge({
               {/* Neon edge runner */}
               <mesh position={[0, 0.035, 0]}>
                 <boxGeometry args={[0.08, 0.06, geom.fullLen + 0.04]} />
-                <meshStandardMaterial color={bridge.accent} emissive={bridge.accent} emissiveIntensity={1.75} />
+                <meshStandardMaterial color={bridge.accent} emissive={bridge.accent} emissiveIntensity={0.72} />
               </mesh>
               {/* Translucent energy glass railing */}
               <mesh position={[0, 0.44, 0]}>
@@ -936,21 +939,34 @@ const ExternalPlatform = memo(function ExternalPlatform({
   useFrame(({ clock }) => {
     const t = reducedMotion ? 0 : clock.elapsedTime;
     const store = useTelemetryStore.getState();
-    const hasBusyMod = store.moduleOrder.some((mId) => {
-      if (moduleZoneKind(mId) !== zone.kind) return false;
-      const st = store.modules[mId]?.state;
-      if (st === 'busy' || st === 'booting') return true;
-      const last = store.moduleCalls[mId]?.at(-1)?.startedAt ?? 0;
-      return Date.now() / 1000 - last < 1.8;
-    });
-    const active = hasBusyMod || Boolean(activityRef.current?.activeZones.has(zone.id));
+    const zoneKind = zone.kind;
+    const hasActiveMod =
+      zoneKind !== 'command' &&
+      isZoneActivelyWorking(
+        zoneKind,
+        {
+          agents: store.agents,
+          agentOrder: store.agentOrder,
+          modules: store.modules,
+          moduleOrder: store.moduleOrder,
+          toolCalls: store.toolCalls,
+          moduleCalls: store.moduleCalls,
+          packets: store.packets,
+        },
+        undefined,
+        Date.now(),
+        activityRef.current?.activeModules,
+      );
+    const active = hasActiveMod || Boolean(activityRef.current?.activeZones.has(zone.id));
     isActiveRef.current = active;
 
     if (rimMatRef.current) {
-      rimMatRef.current.emissiveIntensity = active ? 2.5 + 0.6 * Math.sin(t * 6.5) : 1.35;
+      rimMatRef.current.emissive.set(active ? ACTIVE_YELLOW_BRIGHT : zone.accent);
+      rimMatRef.current.emissiveIntensity = active ? 2.6 + 0.65 * Math.sin(t * 6.5) : 0.65;
     }
     if (beaconMatRef.current) {
-      beaconMatRef.current.opacity = active ? 0.4 + 0.15 * Math.sin(t * 5) : 0.12;
+      beaconMatRef.current.color.set(active ? ACTIVE_YELLOW : zone.accent);
+      beaconMatRef.current.opacity = active ? 0.34 + 0.14 * Math.sin(t * 5) : 0.06;
     }
   });
 
@@ -1186,7 +1202,7 @@ function ExternalCampusImpl({
         ].map((trim, i) => (
           <mesh key={i} position={trim.pos}>
             <boxGeometry args={trim.size} />
-            <meshStandardMaterial color="#00E5FF" emissive="#00E5FF" emissiveIntensity={1.45} />
+            <meshStandardMaterial color="#38BDF8" emissive="#0284C7" emissiveIntensity={0.62} />
           </mesh>
         ))}
       </group>
@@ -1205,7 +1221,7 @@ function ExternalCampusImpl({
           </mesh>
           <mesh position={[0, 4.2, 0]}>
             <octahedronGeometry args={[0.28, 0]} />
-            <meshStandardMaterial color={col as string} emissive={col as string} emissiveIntensity={1.7} />
+            <meshStandardMaterial color={col as string} emissive={col as string} emissiveIntensity={0.78} />
           </mesh>
         </group>
       ))}

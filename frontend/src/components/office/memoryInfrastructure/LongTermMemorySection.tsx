@@ -2,11 +2,13 @@ import { memo, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { RoundedBox } from '@react-three/drei';
 import { useReducedMotion } from 'framer-motion';
-import { DoubleSide, type MeshStandardMaterial } from 'three';
+import { Color, DoubleSide, type MeshStandardMaterial } from 'three';
 import type { Vec3 } from '../officeLayout';
 import { CurvedChromePipe } from '../toolOrchestration/ServerAndCoolingHardware';
 import { MemoryCryoCylinder } from './ShortTermMemorySection';
 import { getMemoryMonitorTexture, getMemoryRackFaceTexture, getMemorySectionSignTexture } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
+import { ACTIVE_YELLOW_BRIGHT } from '../officeActivity';
 
 /**
  * Reusable Persistent Storage / Vector Database Server Array for Long-Term Memory (LTM):
@@ -37,12 +39,15 @@ const LtmStorageArray = memo(function LtmStorageArray({
   const [w, h, d] = size;
 
   const isFront = faceVariant === 'ltm-front';
+  const idleEdgeCol = useMemo(() => new Color(isFront ? '#38BDF8' : '#C026D3'), [isFront]);
+  const activeEdgeCol = useMemo(() => new Color(ACTIVE_YELLOW_BRIGHT), []);
 
   useFrame(({ clock }) => {
     const active = ltmActiveRef.current ?? 0;
     const t = reducedMotion ? 0 : clock.elapsedTime;
     if (purpleEdgeRef.current) {
-      purpleEdgeRef.current.emissiveIntensity = (isFront ? 1.65 : 2.15) + active * (1.45 + 0.45 * Math.sin(t * 6.5 + phase));
+      purpleEdgeRef.current.emissive.lerpColors(idleEdgeCol, activeEdgeCol, Math.min(1, active));
+      purpleEdgeRef.current.emissiveIntensity = (isFront ? 1.15 : 1.35) + active * (2.1 + 0.55 * Math.sin(t * 6.5 + phase));
     }
   });
 
@@ -118,23 +123,14 @@ const LtmStorageArray = memo(function LtmStorageArray({
 const LtmQueryTerminal = memo(function LtmQueryTerminal({
   position,
   rotation = [0, -Math.PI * 0.32, 0],
-  ltmActiveRef,
   isDark = true,
 }: {
   position: Vec3;
   rotation?: [number, number, number];
-  ltmActiveRef: React.RefObject<number>;
+  ltmActiveRef?: React.RefObject<number>;
   isDark?: boolean;
 }) {
   const screenTex = useMemo(() => getMemoryMonitorTexture('ltm-terminal', isDark), [isDark]);
-  const screenMatRef = useRef<MeshStandardMaterial>(null);
-
-  useFrame(({ clock }) => {
-    const active = ltmActiveRef.current ?? 0;
-    if (screenMatRef.current) {
-      screenMatRef.current.emissiveIntensity = (isDark ? 0.95 : 0.82) + active * (0.65 + 0.25 * Math.sin(clock.elapsedTime * 6));
-    }
-  });
 
   return (
     <group position={position} rotation={rotation}>
@@ -155,21 +151,15 @@ const LtmQueryTerminal = memo(function LtmQueryTerminal({
         <RoundedBox args={[0.94, 0.62, 0.045]} radius={0.02} castShadow>
           <meshStandardMaterial color={isDark ? '#0F172A' : '#536B83'} roughness={0.28} metalness={isDark ? 0.86 : 0.68} />
         </RoundedBox>
-        <mesh position={[0, 0, 0.026]}>
-          <planeGeometry args={[0.86, 0.54]} />
-          {screenTex ? (
-            <meshStandardMaterial
-              ref={screenMatRef}
-              map={screenTex}
-              emissive="#FFFFFF"
-              emissiveMap={screenTex}
-              emissiveIntensity={isDark ? 1.0 : 0.84}
-              roughness={0.2}
-            />
-          ) : (
-            <meshStandardMaterial ref={screenMatRef} color="#818CF8" emissive="#A855F7" emissiveIntensity={1.0} />
-          )}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['long_term_memory', 'vector_db', 'agentic_rag']}
+          size={[0.86, 0.54]}
+          position={[0, 0, 0.026]}
+          texture={screenTex}
+          idleEmissiveIntensity={isDark ? 0.56 : 0.48}
+          fallbackColor="#818CF8"
+          fallbackEmissive="#A855F7"
+        />
       </group>
     </group>
   );

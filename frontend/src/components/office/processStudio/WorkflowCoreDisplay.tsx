@@ -14,6 +14,7 @@ import {
 import { useTelemetryStore } from '../../../store/useTelemetryStore';
 import type { Vec3 } from '../officeLayout';
 import { getWorkflowDisplayTexture } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 export type WorkflowStageIndex = 0 | 1 | 2 | 3; // 0: BUILD, 1: TEST, 2: DEPLOY, 3: MONITOR
 
@@ -101,7 +102,6 @@ export const WorkflowCoreDisplay = memo(function WorkflowCoreDisplay({
 
   const borderMatRef = useRef<MeshStandardMaterial>(null);
   const baseGlowRef = useRef<MeshStandardMaterial>(null);
-  const screenMatRef = useRef<MeshStandardMaterial>(null);
   const pulseOrbRef = useRef<Mesh>(null);
   const stageHaloRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const conduitOrbLeftRef = useRef<Mesh>(null);
@@ -165,9 +165,6 @@ export const WorkflowCoreDisplay = memo(function WorkflowCoreDisplay({
     }
     if (baseGlowRef.current) {
       baseGlowRef.current.emissiveIntensity = 2.3 + energy * (1.1 + 0.4 * Math.sin(t * 5.0));
-    }
-    if (screenMatRef.current) {
-      screenMatRef.current.emissiveIntensity = 1.05 + energy * 0.45;
     }
 
     // Highlight active stage node halo
@@ -297,24 +294,18 @@ export const WorkflowCoreDisplay = memo(function WorkflowCoreDisplay({
       ))}
 
       {/* Double-Sided Glowing Workflow Pipeline Diagram (Build, Test, Deploy, Monitor) */}
-      <mesh position={[0, panelY, 0.052]}>
-        <planeGeometry args={[panelW - 0.16, panelH - 0.16]} />
-        {displayTex ? (
-          <meshStandardMaterial
-            ref={screenMatRef}
-            map={displayTex}
-            emissive="#FFFFFF"
-            emissiveMap={displayTex}
-            emissiveIntensity={1.15}
-            transparent
-            opacity={0.94}
-            roughness={0.15}
-            side={DoubleSide}
-          />
-        ) : (
-          <meshStandardMaterial color="#00E5FF" emissive="#00E5FF" emissiveIntensity={1.0} transparent opacity={0.8} side={DoubleSide} />
-        )}
-      </mesh>
+      <ReactiveScreen
+        moduleIds={['auditability', 'finops']}
+        size={[panelW - 0.16, panelH - 0.16]}
+        position={[0, panelY, 0.052]}
+        texture={displayTex}
+        idleEmissiveIntensity={0.6}
+        fallbackEmissive="#00E5FF"
+        transparent
+        opacity={0.94}
+        side={DoubleSide}
+        rimThickness={0.045}
+      />
 
       {/* Dynamic Stage Execution Highlight Halos for BUILD / TEST / DEPLOY / MONITOR */}
       {STAGE_POSITIONS.map((st, idx) => (

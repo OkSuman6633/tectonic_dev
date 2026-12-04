@@ -10,6 +10,7 @@ import {
   getOpsServerFaceTexture,
   getSafetyFirstGlassTexture,
 } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Detailed 3D Emergency Red Fire Extinguisher with white specification label,
@@ -421,24 +422,19 @@ export const OperationsEquipmentBays = memo(function OperationsEquipmentBays({
         ))}
 
         {/* Translucent Front Glass Door with Bold "⚠ SAFETY FIRST" Warning Graphic */}
-        <mesh position={[0, 1.26, 0.608]}>
-          <planeGeometry args={[1.32, 2.3]} />
-          {safetyGlassTex ? (
-            <meshStandardMaterial
-              map={safetyGlassTex}
-              emissive="#FFFFFF"
-              emissiveMap={safetyGlassTex}
-              emissiveIntensity={0.72}
-              transparent
-              opacity={0.94}
-              roughness={0.12}
-              metalness={0.18}
-              side={DoubleSide}
-            />
-          ) : (
-            <meshStandardMaterial color="#38E8FF" transparent opacity={0.35} />
-          )}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['guardrails']}
+          size={[1.32, 2.3]}
+          position={[0, 1.26, 0.608]}
+          texture={safetyGlassTex}
+          idleEmissiveIntensity={0.52}
+          fallbackColor="#38E8FF"
+          fallbackEmissive="#00B8FF"
+          transparent
+          opacity={0.94}
+          side={DoubleSide}
+          rimThickness={0.04}
+        />
 
         {/* Reactive 3-Tier Red/Amber/Green Industrial Warning Signal Beacon atop Safety Cabinet */}
         <SafetyWarningBeacon position={[0, 2.52, 0.12]} alertLevelRef={alertLevelRef} />

@@ -3,6 +3,7 @@ import { RoundedBox } from '@react-three/drei';
 import type { Vec3 } from '../officeLayout';
 import { CurvedChromePipe, EnterpriseBladeRack } from './ServerAndCoolingHardware';
 import { getWorkstationScreenTexture } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Operator Control Workstation (Back-Left of Tool Orchestration):
@@ -92,19 +93,27 @@ export const OperatorControlWorkstation = memo(function OperatorControlWorkstati
         <RoundedBox args={[0.68, 0.4, 0.038]} radius={0.015} smoothness={1} castShadow>
           <meshStandardMaterial color={isDark ? '#1E293B' : '#536B83'} metalness={isDark ? 0.82 : 0.7} roughness={0.28} />
         </RoundedBox>
-        <mesh position={[0, 0, 0.022]}>
-          <planeGeometry args={[0.63, 0.35]} />
-          {leftTex ? <meshBasicMaterial map={leftTex} /> : <meshBasicMaterial color="#00E5FF" />}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['connectors', 'external_connectors', 'tool_orchestration']}
+          size={[0.63, 0.35]}
+          position={[0, 0, 0.022]}
+          texture={leftTex}
+          idleEmissiveIntensity={isDark ? 0.55 : 0.45}
+          fallbackEmissive="#00E5FF"
+        />
       </group>
       <group position={[0.38, 1.07, -0.06]} rotation={[-0.22, -0.12, 0]}>
         <RoundedBox args={[0.68, 0.4, 0.038]} radius={0.015} smoothness={1} castShadow>
           <meshStandardMaterial color={isDark ? '#1E293B' : '#536B83'} metalness={isDark ? 0.82 : 0.7} roughness={0.28} />
         </RoundedBox>
-        <mesh position={[0, 0, 0.022]}>
-          <planeGeometry args={[0.63, 0.35]} />
-          {rightTex ? <meshBasicMaterial map={rightTex} /> : <meshBasicMaterial color="#00E5FF" />}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['connectors', 'external_connectors', 'tool_orchestration']}
+          size={[0.63, 0.35]}
+          position={[0, 0, 0.022]}
+          texture={rightTex}
+          idleEmissiveIntensity={isDark ? 0.55 : 0.45}
+          fallbackEmissive="#00E5FF"
+        />
       </group>
 
       {/* Monitor Mounting Gantry Posts */}
@@ -120,10 +129,14 @@ export const OperatorControlWorkstation = memo(function OperatorControlWorkstati
         <RoundedBox args={[1.64, 0.56, 0.042]} radius={0.018} smoothness={1} castShadow>
           <meshStandardMaterial color={isDark ? '#0F172A' : '#536B83'} metalness={isDark ? 0.84 : 0.72} roughness={0.26} />
         </RoundedBox>
-        <mesh position={[0, 0, 0.024]}>
-          <planeGeometry args={[1.56, 0.49]} />
-          {upperTex ? <meshBasicMaterial map={upperTex} /> : <meshBasicMaterial color="#00E5FF" />}
-        </mesh>
+        <ReactiveScreen
+          moduleIds={['connectors', 'external_connectors', 'tool_orchestration']}
+          size={[1.56, 0.49]}
+          position={[0, 0, 0.024]}
+          texture={upperTex}
+          idleEmissiveIntensity={isDark ? 0.55 : 0.45}
+          fallbackEmissive="#00E5FF"
+        />
         {/* Subtle cyan top & bottom bezel trim */}
         <mesh position={[0, 0.285, 0.01]}>
           <boxGeometry args={[1.62, 0.018, 0.025]} />

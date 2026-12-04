@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { Html, Line } from '@react-three/drei';
+import { Line } from '@react-three/drei';
 import type { Group } from 'three';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
-import { STATE_STYLES, agentRole, formatCount } from '../command/agentStateStyles';
+import { STATE_STYLES } from '../command/agentStateStyles';
 import { HumanCharacter, type HumanPoseInput } from './HumanCharacter';
 import {
   getEmployeeAppearance,
@@ -11,7 +11,6 @@ import {
   type EmployeeAppearance,
   type TaskDirective,
 } from './employeeWorkflow';
-import { resolveAgentMicroChip, type MicroChipTone } from '../studio/studioStorytelling';
 import {
   buildNavGrid,
   computeAvoidanceOffset,
@@ -23,6 +22,15 @@ import {
 import { OFFICE_FLOOR_Y, type OfficeLayout, type Vec3 } from './officeLayout';
 import type { CampusActivityRefs } from './ExternalCampus';
 import { getDeskEquipment } from './Desk';
+import { useIsDarkMode } from '../../hooks/useIsDarkMode';
+import {
+  ACTIVE_YELLOW,
+  ACTIVE_YELLOW_BRIGHT,
+  isAgentActivelyWorking,
+  resolveAgentWorkLabel,
+  resolveCourierWorkLabel,
+} from './officeActivity';
+import { OfficeWorkTag } from './OfficeWorkTag';
 
 /**
  * Knowledge Worker & Office Boy Courier Architecture:
@@ -54,6 +62,9 @@ function shortestAngleDiff(from: number, to: number): number {
 interface AgentActivitySlot {
   bridgeId: string | null;
   zoneId: string | null;
+  moduleId: string | null;
+  agentId: string | null;
+  label: string | null;
 }
 
 function syncCampusActivity(
@@ -64,9 +75,21 @@ function syncCampusActivity(
   if (!target) return;
   target.activeBridges.clear();
   target.activeZones.clear();
+  target.activeModules.clear();
+  target.activeLinks.length = 0;
   for (const s of Object.values(slots)) {
     if (s.bridgeId) target.activeBridges.add(s.bridgeId);
     if (s.zoneId) target.activeZones.add(s.zoneId);
+    if (s.moduleId) {
+      target.activeModules.add(s.moduleId);
+      if (s.agentId) {
+        target.activeLinks.push({
+          agentId: s.agentId,
+          moduleId: s.moduleId,
+          label: s.label ?? s.moduleId,
+        });
+      }
+    }
   }
 }
 
@@ -118,23 +141,27 @@ const RUNNER_APPEARANCES: EmployeeAppearance[] = [
 // 1. SEATED EMPLOYEE ACTOR (Knowledge Worker - Stays Seated at Desk at All Times)
 // =========================================================================================
 
+interface RunnerMissionInfo {
+  runnerName: string;
+  moduleId?: string;
+  label: string;
+  phase: string;
+}
+
+interface RecentDeliveryInfo {
+  moduleId?: string;
+  label: string;
+  time: number;
+}
+
 interface SeatedEmployeeProps {
   id: string;
   layout: OfficeLayout;
   showLabels: boolean;
   indexSeed: number;
-  runnerMissionsRef: React.MutableRefObject<Record<string, { runnerName: string; label: string; phase: string } | null>>;
-  recentDeliveriesRef: React.MutableRefObject<Record<string, { label: string; time: number }>>;
+  runnerMissionsRef: React.MutableRefObject<Record<string, RunnerMissionInfo | null>>;
+  recentDeliveriesRef: React.MutableRefObject<Record<string, RecentDeliveryInfo>>;
 }
-
-const MICRO_CHIP_STYLES: Record<MicroChipTone, string> = {
-  safety: 'border-emerald-400/70 bg-emerald-950/90 text-emerald-200 shadow-emerald-500/20',
-  code: 'border-sky-400/70 bg-slate-950/92 text-sky-200 shadow-sky-500/25',
-  tool: 'border-amber-400/70 bg-amber-950/90 text-amber-200 shadow-amber-500/20',
-  memory: 'border-purple-400/70 bg-purple-950/90 text-purple-200 shadow-purple-500/20',
-  creative: 'border-fuchsia-400/70 bg-fuchsia-950/90 text-fuchsia-200 shadow-fuchsia-500/20',
-  thinking: 'border-cyan-400/60 bg-slate-950/90 text-cyan-200 shadow-cyan-500/20',
-};
 
 const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
   id,
@@ -144,6 +171,7 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
   runnerMissionsRef,
   recentDeliveriesRef,
 }: SeatedEmployeeProps) {
+  const isDark = useIsDarkMode();
   const agent = useTelemetryStore((s) => s.agents[id]);
   const selected = useTelemetryStore((s) => s.selectedAgentId === id);
   const selectAgent = useTelemetryStore((s) => s.selectAgent);
@@ -156,6 +184,7 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
   const chairPos = useMemo<Vec3>(() => [deskPos[0], deskPos[1], deskPos[2] + 0.54], [deskPos]);
 
   const groupRef = useRef<Group>(null);
+  const activeWorkingRef = useRef(false);
   const gl = useThree((s) => s.gl);
   const [hovered, setHovered] = useState(false);
 
@@ -178,17 +207,11 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
   }, [hovered, gl]);
 
   const [tagState, setTagState] = useState<{
-    statusText: string;
-    taskLabel: string | null;
-    completedLabel: string | null;
-    microText: string | null;
-    microTone: MicroChipTone;
+    isWorking: boolean;
+    workLabel: string;
   }>({
-    statusText: equipment === 'laptop' ? 'Laptop workstation' : equipment === 'hybrid' ? 'Multi-screen setup' : 'Monitor workstation',
-    taskLabel: null,
-    completedLabel: null,
-    microText: null,
-    microTone: 'thinking',
+    isWorking: false,
+    workLabel: 'Ready',
   });
 
   const poseRef = useRef<HumanPoseInput>({
@@ -220,15 +243,13 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
       Date.now(),
     );
 
-    const isSimulating = store.isSimulating;
-    // Active working states: simulation active, or live agent execution, or active directive
-    const isActivelyWorking =
-      isSimulating ||
-      liveAgent.state === 'thinking' ||
-      liveAgent.state === 'tool_execution' ||
-      liveAgent.state === 'running' ||
-      liveAgent.state === 'waiting' ||
-      Boolean(liveDirective);
+    const activeMission = runnerMissionsRef.current[id];
+    const isActivelyWorking = isAgentActivelyWorking(
+      liveAgent,
+      liveDirective,
+      Boolean(activeMission && liveAgent.state !== 'idle'),
+    );
+    activeWorkingRef.current = isActivelyWorking;
 
     // Knowledge worker types at desk keyboard & reviews monitor while seated
     poseRef.current.standBlend = 0; // Strictly seated in chair
@@ -238,69 +259,32 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
     poseRef.current.workEquipment = equipment;
     poseRef.current.activity = liveDirective?.activity ?? (equipment === 'laptop' ? 'coding' : 'data_analysis');
 
-    // Check if Office Boy runner is active for this agent
-    const activeMission = runnerMissionsRef.current[id];
-    const recentDelivery = recentDeliveriesRef.current[id];
-    const hasRecentDelivery = recentDelivery && Date.now() - recentDelivery.time < 5000;
+    const recentDelivery = recentDeliveriesRef.current[id] ?? null;
+    const workLabel = resolveAgentWorkLabel({
+      agentId: id,
+      agent: liveAgent,
+      directive: liveDirective,
+      toolCalls: store.toolCalls,
+      moduleCalls: store.moduleCalls,
+      modules: store.modules,
+      activeMission,
+      recentDelivery,
+      nowMs: Date.now(),
+    });
 
-    let statusText = equipment === 'laptop' ? 'Laptop workstation' : equipment === 'hybrid' ? 'Multi-screen setup' : 'Monitor workstation';
-    let taskLabel: string | null = null;
-    let completedLabel: string | null = null;
-
-    if (activeMission) {
-      statusText = `Instructed ${activeMission.runnerName}`;
-      taskLabel = activeMission.label;
-    } else if (hasRecentDelivery) {
-      statusText = 'Received external data';
-      completedLabel = recentDelivery.label;
-    } else if (liveDirective?.targetKind === 'desk') {
-      statusText = equipment === 'laptop' ? 'Coding on laptop' : equipment === 'hybrid' ? 'Multi-screen workflow' : 'Working on monitor';
-      taskLabel = liveDirective.label;
-    } else if (isSimulating) {
-      statusText = equipment === 'laptop' ? 'Active simulation (laptop)' : equipment === 'hybrid' ? 'Active simulation (hybrid)' : 'Active simulation (monitor)';
-      taskLabel = 'Simulating agent workflow';
-    } else if (liveAgent.state === 'thinking') {
-      statusText = equipment === 'laptop' ? 'Analyzing on laptop' : 'Analyzing requirements';
-    } else if (liveAgent.state === 'tool_execution') {
-      statusText = equipment === 'laptop' ? 'Processing on laptop' : 'Processing on monitor';
-    } else if (liveAgent.state === 'waiting') {
-      statusText = 'Awaiting input';
-    } else if (liveAgent.state === 'idle') {
-      statusText = equipment === 'laptop' ? 'Ready (laptop)' : 'Ready for assignment';
-    }
-
-    const microChip = resolveAgentMicroChip(
-      id,
-      liveAgent,
-      store.toolCalls,
-      store.moduleCalls,
-      activeMission ? `${activeMission.label}` : null,
-      Date.now(),
-    );
-
-    const tagKey = `${statusText}|${taskLabel ?? ''}|${completedLabel ?? ''}|${microChip?.text ?? ''}|${microChip?.tone ?? ''}`;
+    const tagKey = `${isActivelyWorking ? 1 : 0}|${workLabel}`;
     if (tagKey !== lastTagKey.current) {
       lastTagKey.current = tagKey;
       setTagState({
-        statusText,
-        taskLabel,
-        completedLabel,
-        microText: microChip?.text ?? null,
-        microTone: microChip?.tone ?? 'thinking',
+        isWorking: isActivelyWorking,
+        workLabel,
       });
     }
   });
 
   if (!agent) return null;
-  const isSimulating = useTelemetryStore((s) => s.isSimulating);
   const style = STATE_STYLES[agent.state];
-  const role = agentRole(id);
-  const isWorking =
-    isSimulating ||
-    agent.state === 'thinking' ||
-    agent.state === 'tool_execution' ||
-    agent.state === 'running' ||
-    agent.state === 'waiting';
+  const isWorking = tagState.isWorking;
   const showTag = showLabels || hovered || selected || isWorking || agent.state === 'error';
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
@@ -313,6 +297,18 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
     setHovered(on);
   };
 
+  const pillTheme = isWorking
+    ? isDark
+      ? 'border-yellow-400/90 bg-slate-950/90 text-white shadow-[0_6px_20px_rgba(250,204,21,0.28)] ring-1 ring-yellow-300/35'
+      : 'border-amber-500 bg-white/95 text-slate-950 shadow-[0_6px_18px_rgba(245,158,11,0.24)] ring-1 ring-amber-400/40'
+    : selected
+      ? isDark
+        ? 'border-cyan-400/85 bg-slate-950/90 text-white shadow-[0_6px_18px_rgba(56,189,248,0.22)]'
+        : 'border-blue-500 bg-white/95 text-slate-950 shadow-md'
+      : isDark
+        ? 'border-slate-600/80 bg-slate-950/88 text-slate-100 shadow-lg'
+        : 'border-slate-300 bg-white/94 text-slate-900 shadow-md';
+
   return (
     <group
       ref={groupRef}
@@ -324,59 +320,21 @@ const SeatedEmployeeActor = memo(function SeatedEmployeeActor({
       onPointerOut={hover(false)}
       onPointerCancel={hover(false)}
     >
-      <HumanCharacter appearance={appearance} poseRef={poseRef} />
+      <HumanCharacter appearance={appearance} poseRef={poseRef} activeRef={activeWorkingRef} />
 
-      {/* Floating action speech micro-chip above active 3D agents */}
-      {tagState.microText && (
-        <Html position={[0, 3.62, 0]} center distanceFactor={14} zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
-          <div
-            className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold tracking-tight shadow-md backdrop-blur-md ${MICRO_CHIP_STYLES[tagState.microTone]}`}
-          >
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
-            <span>{tagState.microText}</span>
-            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-0 w-0 border-x-[4px] border-x-transparent border-t-[4px] border-t-current opacity-60" />
-          </div>
-        </Html>
-      )}
-
-      {/* Floating agent status card unhiding employee face and body */}
+      {/* Compact zoom-responsive work label positioned cleanly above the worker's head */}
       {showTag && (
-        <Html position={[0, 2.95, 0]} center distanceFactor={14} zIndexRange={[25, 0]} style={{ pointerEvents: 'none' }}>
+        <OfficeWorkTag position={[0, 1.98, 0]} zIndexRange={[30, 0]}>
           <div
-            className={`office-tag relative flex min-w-[158px] max-w-[245px] flex-col rounded-xl border px-2.5 py-1.5 shadow-lg transition-all ${selected
-              ? 'border-blue-500 dark:border-blue-400 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-blue-500/20'
-              : 'border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50'
-              }`}
+            className={`office-tag relative -translate-y-1/2 inline-flex max-w-[164px] items-center gap-1.5 rounded-full border px-2.5 py-0.5 whitespace-nowrap backdrop-blur-md transition-colors ${pillTheme}`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-[11.5px] font-semibold text-slate-900 dark:text-white">
-                {appearance.displayFirstName} · <span className="font-mono text-[10.5px] text-slate-600 dark:text-slate-400">{agent.id}</span>
-              </span>
-              <span className="rounded bg-stone-100 dark:bg-slate-800 px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-wider text-stone-600 dark:text-slate-300">
-                {role}
-              </span>
-            </div>
-            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="flex items-center gap-1 font-medium text-slate-800 dark:text-slate-200">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: style.color }} />
-                {tagState.statusText}
-              </span>
-              <span className="font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
-                {agent.toolCallCount} tools · {formatCount(agent.tokens.total)} tok
-              </span>
-            </div>
-            {(tagState.taskLabel || tagState.completedLabel) && (
-              <div
-                className={`mt-0.5 truncate border-t border-stone-200 dark:border-slate-700/70 pt-0.5 font-mono text-[9.5px] ${tagState.completedLabel ? 'font-semibold text-emerald-700 dark:text-emerald-400' : 'text-blue-700 dark:text-cyan-400'
-                  }`}
-              >
-                {tagState.completedLabel ? `✓ ${tagState.completedLabel}` : `→ ${tagState.taskLabel}`}
-              </div>
-            )}
-            {/* Downward indicator pointer to employee head */}
-            <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-0 w-0 border-x-4 border-x-transparent border-t-4 border-t-stone-300 dark:border-t-slate-700" />
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${isWorking ? 'animate-pulse shadow-[0_0_8px_#FACC15]' : ''}`}
+              style={{ background: isWorking ? ACTIVE_YELLOW : style.color }}
+            />
+            <span className="truncate text-[11px] font-semibold tracking-tight">{tagState.workLabel}</span>
           </div>
-        </Html>
+        </OfficeWorkTag>
       )}
     </group>
   );
@@ -406,8 +364,8 @@ interface RunnerActorProps {
   activitySlots: React.MutableRefObject<Record<string, AgentActivitySlot>>;
   activityRef?: React.RefObject<CampusActivityRefs>;
   dispatchesRef: React.MutableRefObject<Record<string, RunnerDispatch>>;
-  runnerMissionsRef: React.MutableRefObject<Record<string, { runnerName: string; label: string; phase: string } | null>>;
-  recentDeliveriesRef: React.MutableRefObject<Record<string, { label: string; time: number }>>;
+  runnerMissionsRef: React.MutableRefObject<Record<string, RunnerMissionInfo | null>>;
+  recentDeliveriesRef: React.MutableRefObject<Record<string, RecentDeliveryInfo>>;
   laneOffset: number;
 }
 
@@ -425,7 +383,9 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
   recentDeliveriesRef,
   laneOffset,
 }: RunnerActorProps) {
+  const isDark = useIsDarkMode();
   const groupRef = useRef<Group>(null);
+  const runnerActiveRef = useRef(false);
   const gl = useThree((s) => s.gl);
   const [hovered, setHovered] = useState(false);
 
@@ -449,14 +409,12 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
 
   const [badgeState, setBadgeState] = useState<{
     phase: RunnerPhase;
-    statusText: string;
-    missionLabel: string | null;
+    workLabel: string;
     pathPoints: [number, number, number][] | null;
     pathColor: string;
   }>({
     phase: 'standby',
-    statusText: 'Standby in office',
-    missionLabel: null,
+    workLabel: 'Standby',
     pathPoints: null,
     pathColor: DELEGATION_COLOR,
   });
@@ -546,6 +504,7 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
           // Notify employee of runner assignment
           runnerMissionsRef.current[dispatch.agentId] = {
             runnerName: appearance.displayFirstName,
+            moduleId: dispatch.directive.targetKind === 'station' ? dispatch.directive.targetId : undefined,
             label: dispatch.directive.label,
             phase: 'dispatched',
           };
@@ -766,6 +725,7 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
           // Mark dispatch delivered and register completion for the seated employee
           a.activeDispatch.status = 'delivered';
           recentDeliveriesRef.current[a.activeDispatch.agentId] = {
+            moduleId: a.activeDispatch.directive.targetKind === 'station' ? a.activeDispatch.directive.targetId : undefined,
             label: a.activeDispatch.directive.label,
             time: Date.now(),
           };
@@ -824,11 +784,33 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
     // Publish runner position for collision avoidance
     sharedPositions.current[runnerId] = { x: a.x, z: a.z };
 
-    // Synchronize bridge & platform illumination via activitySlots
-    if (a.activeBridgeId !== currentBridgeId || a.activeZoneId !== currentZoneId) {
+    // Synchronize bridge, platform, and active module illumination via activitySlots
+    const currentModuleId =
+      a.phase !== 'standby' && a.phase !== 'returning_to_standby' && a.activeDispatch?.directive.targetKind === 'station'
+        ? a.activeDispatch.directive.targetId
+        : null;
+    const currentAgentId =
+      a.phase !== 'standby' && a.phase !== 'returning_to_standby' ? (a.activeDispatch?.agentId ?? null) : null;
+    const currentLabel = a.activeDispatch?.directive.label ?? null;
+    runnerActiveRef.current = a.phase !== 'standby';
+
+    const prevSlot = activitySlots.current[runnerId];
+    if (
+      !prevSlot ||
+      prevSlot.bridgeId !== currentBridgeId ||
+      prevSlot.zoneId !== currentZoneId ||
+      prevSlot.moduleId !== currentModuleId ||
+      prevSlot.agentId !== currentAgentId
+    ) {
       a.activeBridgeId = currentBridgeId;
       a.activeZoneId = currentZoneId;
-      activitySlots.current[runnerId] = { bridgeId: currentBridgeId, zoneId: currentZoneId };
+      activitySlots.current[runnerId] = {
+        bridgeId: currentBridgeId,
+        zoneId: currentZoneId,
+        moduleId: currentModuleId,
+        agentId: currentAgentId,
+        label: currentLabel,
+      };
       syncCampusActivity(activitySlots.current, activityRef);
     }
 
@@ -850,30 +832,11 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
     poseRef.current.walkSpeed = walkSpeedNorm;
     poseRef.current.workingAtDesk = false;
 
-    // Derived status text for runner floating badge
-    let statusText = 'Standby in office';
-    let missionLabel: string | null = null;
-    if (a.phase === 'walking_to_desk') {
-      statusText = `Dispatched to ${a.activeDispatch?.agentName ?? 'Desk'}`;
-      missionLabel = 'Receiving assignment';
-    } else if (a.phase === 'receiving_instruction') {
-      statusText = `Briefing with ${a.activeDispatch?.agentName ?? 'Agent'}`;
-      missionLabel = a.activeDispatch?.directive.label ?? null;
-    } else if (a.phase === 'walking_to_resource') {
-      statusText = a.activeDispatch?.directive.travelLabel ?? 'Crossing skybridge';
-      missionLabel = a.activeDispatch?.directive.label ?? null;
-    } else if (a.phase === 'interacting') {
-      statusText = a.activeDispatch?.directive.interactLabel ?? 'Collecting data';
-      missionLabel = a.activeDispatch?.directive.label ?? null;
-    } else if (a.phase === 'walking_to_delivery') {
-      statusText = `Delivering to ${a.activeDispatch?.agentName ?? 'Desk'}`;
-      missionLabel = a.activeDispatch?.directive.label ?? null;
-    } else if (a.phase === 'delivering') {
-      statusText = `Handing data to ${a.activeDispatch?.agentName ?? 'Agent'}`;
-      missionLabel = 'Task complete';
-    } else if (a.phase === 'returning_to_standby') {
-      statusText = 'Returning to standby';
-    }
+    const workLabel = resolveCourierWorkLabel(
+      a.activeDispatch?.directive,
+      a.phase,
+      useTelemetryStore.getState().modules,
+    );
 
     const showPath = (a.phase === 'walking_to_resource' || a.phase === 'walking_to_delivery') && a.waypoints.length >= 2;
     const pathColor =
@@ -881,13 +844,12 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
         ? DELEGATION_COLOR
         : zoneRouteColor(layout, a.activeDispatch?.directive.zoneId ?? currentZoneId ?? undefined);
 
-    const badgeKey = `${a.phase}|${statusText}|${missionLabel ?? ''}|${showPath ? a.waypoints.length : 0}|${pathColor}`;
+    const badgeKey = `${a.phase}|${workLabel}|${showPath ? a.waypoints.length : 0}|${pathColor}`;
     if (badgeKey !== lastBadgeKey.current) {
       lastBadgeKey.current = badgeKey;
       setBadgeState({
         phase: a.phase,
-        statusText,
-        missionLabel,
+        workLabel,
         pathPoints: showPath ? a.waypoints.map((pt) => [pt.x, pt.y + 0.06, pt.z]) : null,
         pathColor,
       });
@@ -895,6 +857,7 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
   });
 
   const showRunnerTag = hovered || badgeState.phase !== 'standby';
+  const runnerBusy = badgeState.phase !== 'standby';
 
   return (
     <group>
@@ -902,13 +865,13 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
       {badgeState.pathPoints && (
         <Line
           points={badgeState.pathPoints}
-          color={badgeState.pathColor}
-          lineWidth={2.8}
+          color={ACTIVE_YELLOW_BRIGHT}
+          lineWidth={2.4}
           dashed
-          dashSize={0.38}
-          gapSize={0.2}
+          dashSize={0.34}
+          gapSize={0.22}
           transparent
-          opacity={0.88}
+          opacity={0.72}
         />
       )}
 
@@ -920,32 +883,28 @@ const OfficeRunnerActor = memo(function OfficeRunnerActor({
         onPointerOut={() => setHovered(false)}
         onPointerCancel={() => setHovered(false)}
       >
-        <HumanCharacter appearance={appearance} poseRef={poseRef} />
+        <HumanCharacter appearance={appearance} poseRef={poseRef} activeRef={runnerActiveRef} />
 
-        {/* Floating badge for Office Boy / Courier */}
+        {/* Compact zoom-responsive work pill above the courier's head */}
         {showRunnerTag && (
-          <Html position={[0, 2.45, 0]} center distanceFactor={14} zIndexRange={[25, 0]} style={{ pointerEvents: 'none' }}>
-            <div className="office-tag relative flex min-w-[145px] max-w-[230px] flex-col rounded-xl border border-sky-500 dark:border-sky-400 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-slate-900 dark:text-slate-50 shadow-lg transition-all">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[11px] font-bold text-sky-800 dark:text-sky-300">
-                  🏃 {appearance.displayFirstName}
-                </span>
-                <span className="rounded bg-sky-100 dark:bg-sky-950/80 px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
-                  OFFICE RUNNER
-                </span>
-              </div>
-              <div className="mt-0.5 text-[10px] font-medium text-slate-700 dark:text-slate-200">
-                {badgeState.statusText}
-              </div>
-              {badgeState.missionLabel && (
-                <div className="mt-0.5 truncate border-t border-stone-200 dark:border-slate-700/70 pt-0.5 font-mono text-[9px] text-cyan-700 dark:text-cyan-300">
-                  {badgeState.missionLabel}
-                </div>
-              )}
-              {/* Downward indicator pointer */}
-              <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-0 w-0 border-x-4 border-x-transparent border-t-4 border-t-sky-400 dark:border-t-sky-500" />
+          <OfficeWorkTag position={[0, 2.16, 0]} zIndexRange={[28, 0]}>
+            <div
+              className={`office-tag relative -translate-y-1/2 inline-flex max-w-[152px] items-center gap-1.5 rounded-full border px-2.5 py-0.5 whitespace-nowrap backdrop-blur-md transition-colors ${
+                runnerBusy
+                  ? isDark
+                    ? 'border-yellow-400/90 bg-slate-950/90 text-white shadow-[0_6px_18px_rgba(250,204,21,0.25)]'
+                    : 'border-amber-500 bg-white/95 text-slate-950 shadow-[0_6px_16px_rgba(245,158,11,0.22)]'
+                  : isDark
+                    ? 'border-slate-600/80 bg-slate-950/88 text-slate-100 shadow-lg'
+                    : 'border-slate-300 bg-white/94 text-slate-900 shadow-md'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${runnerBusy ? 'animate-pulse bg-yellow-400 shadow-[0_0_8px_#FACC15]' : 'bg-slate-400'}`}
+              />
+              <span className="truncate text-[10.5px] font-semibold tracking-tight">{badgeState.workLabel}</span>
             </div>
-          </Html>
+          </OfficeWorkTag>
         )}
       </group>
     </group>
@@ -974,8 +933,8 @@ function EmployeeWorkforceImpl({
 
   // Shared dispatches queue and status registers
   const dispatchesRef = useRef<Record<string, RunnerDispatch>>({});
-  const runnerMissionsRef = useRef<Record<string, { runnerName: string; label: string; phase: string } | null>>({});
-  const recentDeliveriesRef = useRef<Record<string, { label: string; time: number }>>({});
+  const runnerMissionsRef = useRef<Record<string, RunnerMissionInfo | null>>({});
+  const recentDeliveriesRef = useRef<Record<string, RecentDeliveryInfo>>({});
 
   useEffect(() => {
     dispatchesRef.current = {};

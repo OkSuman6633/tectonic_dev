@@ -1,9 +1,22 @@
-import { memo, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { RoundedBox } from '@react-three/drei';
 import { useReducedMotion } from 'framer-motion';
-import { LatheGeometry, Vector2, type Group } from 'three';
+import {
+  AdditiveBlending,
+  Color,
+  DoubleSide,
+  LatheGeometry,
+  MeshStandardMaterial,
+  Vector2,
+  type Group,
+  type Mesh,
+  type MeshBasicMaterial,
+  type Sprite,
+} from 'three';
 import type { EmployeeAppearance, EmployeePhase, WorkActivityKind } from './employeeWorkflow';
+import { ACTIVE_YELLOW, ACTIVE_YELLOW_BRIGHT } from './officeActivity';
+import { Halo } from './glow';
 
 let cachedTorsoGeo: LatheGeometry | null = null;
 function getTorsoGeometry(): LatheGeometry {
@@ -53,12 +66,20 @@ function lerpAngle(current: number, target: number, alpha: number): number {
 function HumanCharacterImpl({
   appearance,
   poseRef,
+  active = false,
+  activeRef,
 }: {
   appearance: EmployeeAppearance;
   poseRef: React.RefObject<HumanPoseInput>;
+  active?: boolean;
+  activeRef?: React.RefObject<boolean>;
 }) {
   const reducedMotion = useReducedMotion();
   const rootRef = useRef<Group>(null);
+  const auraHaloRef = useRef<Sprite>(null);
+  const floorRingRef = useRef<Mesh>(null);
+  const floorRingMatRef = useRef<MeshBasicMaterial>(null);
+  const floorGlowMatRef = useRef<MeshBasicMaterial>(null);
   const torsoRef = useRef<Group>(null);
   const headRef = useRef<Group>(null);
   const leftUpperArm = useRef<Group>(null);
@@ -71,6 +92,30 @@ function HumanCharacterImpl({
   const rightShin = useRef<Group>(null);
 
   const walkPhase = useRef(0);
+  const activeBlendRef = useRef(0);
+  const bodyMaterialsRef = useRef<{ mat: MeshStandardMaterial; isSkin: boolean; isEyeOrTeeth: boolean }[]>([]);
+  const yellowColor = useMemo(() => new Color(ACTIVE_YELLOW), []);
+  const blackColor = useMemo(() => new Color('#000000'), []);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const collected: { mat: MeshStandardMaterial; isSkin: boolean; isEyeOrTeeth: boolean }[] = [];
+    const seen = new Set<MeshStandardMaterial>();
+    root.traverse((obj) => {
+      const m = (obj as Mesh).material;
+      const list = Array.isArray(m) ? m : m ? [m] : [];
+      for (const mat of list) {
+        if (!(mat instanceof MeshStandardMaterial) || seen.has(mat)) continue;
+        seen.add(mat);
+        const hex = `#${mat.color.getHexString().toUpperCase()}`;
+        const isEyeOrTeeth = hex === '#FFFFFF' || hex === '#4A2C17' || hex === '#0F172A';
+        const isSkin = hex === appearance.skin.toUpperCase();
+        collected.push({ mat, isSkin, isEyeOrTeeth });
+      }
+    });
+    bodyMaterialsRef.current = collected;
+  }, [appearance.skin, appearance.hairStyle, appearance.hasGlasses]);
 
   useFrame(({ clock }, rawDelta) => {
     const pose = poseRef.current;
@@ -298,6 +343,43 @@ function HumanCharacterImpl({
     }
     if (leftForearm.current) leftForearm.current.rotation.x = lerpAngle(leftForearm.current.rotation.x, lfX, blend);
     if (rightForearm.current) rightForearm.current.rotation.x = lerpAngle(rightForearm.current.rotation.x, rfX, blend);
+
+    // Smooth active yellow illumination across the entire worker (emissive glow + rim light + floor aura)
+    const isActiveNow = Boolean(activeRef ? activeRef.current : active);
+    const activeTarget = isActiveNow ? 1 : 0;
+    activeBlendRef.current += (activeTarget - activeBlendRef.current) * Math.min(1, dt * 8);
+    const ab = activeBlendRef.current;
+    const pulse = reducedMotion ? 1 : 0.88 + 0.14 * Math.sin(clock.elapsedTime * 4.4 + pose.seed);
+
+    for (const entry of bodyMaterialsRef.current) {
+      if (ab > 0.01) {
+        entry.mat.emissive.lerpColors(blackColor, yellowColor, ab);
+        const targetIntensity = entry.isEyeOrTeeth ? 0.1 : entry.isSkin ? 0.34 : 0.52;
+        entry.mat.emissiveIntensity = ab * targetIntensity * pulse;
+      } else if (entry.mat.emissiveIntensity !== 0) {
+        entry.mat.emissive.copy(blackColor);
+        entry.mat.emissiveIntensity = 0;
+      }
+    }
+
+    if (auraHaloRef.current) {
+      auraHaloRef.current.visible = ab > 0.02;
+      const haloMat = auraHaloRef.current.material;
+      haloMat.opacity = ab * 0.42 * pulse;
+      const hs = 1.85 + 0.16 * Math.sin(clock.elapsedTime * 4.2 + pose.seed);
+      auraHaloRef.current.scale.set(hs, hs, 1);
+    }
+    if (floorRingMatRef.current) {
+      floorRingMatRef.current.opacity = ab * (0.78 + 0.16 * Math.sin(clock.elapsedTime * 4.8 + pose.seed));
+    }
+    if (floorGlowMatRef.current) {
+      floorGlowMatRef.current.opacity = ab * 0.28 * pulse;
+    }
+    if (floorRingRef.current) {
+      floorRingRef.current.visible = ab > 0.02;
+      const rs = 1 + (reducedMotion ? 0 : 0.06 * Math.sin(clock.elapsedTime * 4.0 + pose.seed));
+      floorRingRef.current.scale.set(rs, rs, 1);
+    }
   });
 
   const jacketColor = appearance.jacket ?? appearance.top;
@@ -308,7 +390,39 @@ function HumanCharacterImpl({
   const torsoGeo = useMemo(() => getTorsoGeometry(), []);
 
   return (
-    <group ref={rootRef} position={[0, 0.53, 0]}>
+    <group>
+      {/* Soft golden aura halo illuminating the active worker without extra WebGL pointLight shaders */}
+      <Halo ref={auraHaloRef} position={[0, 0.92, 0]} color={ACTIVE_YELLOW_BRIGHT} size={1.85} opacity={0} />
+
+      {/* Sleek active yellow ground aura ring around the worker */}
+      <group position={[0, 0.022, 0]} raycast={() => null}>
+        <mesh ref={floorRingRef} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+          <ringGeometry args={[0.42, 0.54, 32]} />
+          <meshBasicMaterial
+            ref={floorRingMatRef}
+            color={ACTIVE_YELLOW_BRIGHT}
+            transparent
+            opacity={0}
+            side={DoubleSide}
+            toneMapped={false}
+            depthWrite={false}
+          />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.52, 28]} />
+          <meshBasicMaterial
+            ref={floorGlowMatRef}
+            color={ACTIVE_YELLOW}
+            transparent
+            opacity={0}
+            blending={AdditiveBlending}
+            toneMapped={false}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+
+      <group ref={rootRef} position={[0, 0.53, 0]}>
       {/* Smooth Pelvis / Trouser Seat (tucked seamlessly inside belt & torso hem) */}
       <RoundedBox args={[0.285, 0.14, 0.185]} radius={0.055} smoothness={3} position={[0, 0.04, 0]} castShadow>
         <meshStandardMaterial color={appearance.pants} roughness={0.78} />
@@ -736,6 +850,7 @@ function HumanCharacterImpl({
             </group>
           </group>
         ))}
+      </group>
       </group>
     </group>
   );
