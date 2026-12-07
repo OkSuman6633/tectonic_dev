@@ -161,31 +161,31 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
   return (
     <div
       ref={containerRef}
-      className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] select-none transition-colors"
+      className="relative flex h-full w-full flex-col overflow-hidden bg-transparent select-none transition-colors"
     >
       {/* Sub-Header: Studio Context & Split Controls */}
-      <div className="z-20 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-900/60 px-2.5 sm:px-4 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_4px_20px_-8px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_20px_-8px_rgba(0,0,0,0.5)] transition-colors">
+      <div className="z-20 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-studio-border/60 bg-[var(--studio-surface)]/85 px-3 sm:px-4 transition-colors">
         {/* Left: Branding & Status */}
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <div className="flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-sky-400 to-indigo-600 shadow-[0_0_12px_rgba(56,189,248,0.4)]">
-              <Sparkles className="h-3 w-3 text-white" />
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-md bg-gradient-to-tr from-sky-400 to-indigo-500 shadow-sm">
+              <Sparkles className="h-3.5 w-3.5 text-white" />
             </div>
-            <span className="hidden sm:inline text-[12px] font-semibold tracking-wide text-slate-800 dark:text-white">
+            <span className="hidden sm:inline text-[13px] font-semibold tracking-tight text-[var(--studio-text)]">
               Studio Workspace
             </span>
           </div>
 
-          <span className="hidden sm:inline h-3 w-px bg-slate-200 dark:bg-white/10" />
+          <span className="hidden sm:inline h-3.5 w-px bg-[var(--studio-border)]" />
 
           {/* Real-time Status Badge */}
-          <div className="flex min-w-0 items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2 sm:px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+          <div className="flex h-7 min-w-0 items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2.5 text-[11.5px] font-medium text-emerald-700 dark:text-emerald-400">
             <span className="relative flex h-2 w-2 shrink-0">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
             </span>
-            <span className="hidden sm:inline">3D Blueprint Sync</span>
-            <span className="truncate font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+            <span className="hidden sm:inline">3D Sync</span>
+            <span className="truncate font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
               <span className="hidden sm:inline">· </span>{workingCount > 0 ? `${workingCount} working` : totalAgents > 0 ? `${totalAgents} ready` : 'Live'}
             </span>
           </div>
@@ -193,7 +193,7 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
           {/* Subtle Build / Simulation Progress Ribbon */}
           {progressRibbon && (
             <div
-              className={`hidden md:flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-all ${
+              className={`hidden md:flex h-7 items-center gap-2 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
                 progressRibbon.verified
                   ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                   : 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
@@ -241,43 +241,46 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
           </div>
 
           {/* Desktop Split Presets */}
-          <div className="hidden md:flex items-center gap-1 rounded-lg bg-slate-100/80 dark:bg-white/[0.05] p-1 border border-slate-200/80 dark:border-white/[0.06]">
+          <div className="studio-pill hidden md:flex items-center gap-0.5 rounded-[10px] p-[2px]">
             <button
+              type="button"
               onClick={() => handleSelectPreset('chat')}
               title="Expand Chat (65% / 35%)"
-              className={`flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium transition-all ${
+              className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
                 layoutState.preset === 'chat'
-                  ? 'bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06]'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-white/[0.14] dark:text-white'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-hover)]'
               }`}
             >
-              <PanelLeftClose className="h-3 w-3 text-sky-400" />
+              <PanelLeftClose className="h-3.5 w-3.5 text-sky-500" />
               <span>Chat</span>
             </button>
 
             <button
+              type="button"
               onClick={() => handleSelectPreset('split')}
               title="Balanced Split (50% / 50%)"
-              className={`flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium transition-all ${
+              className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
                 layoutState.preset === 'split'
-                  ? 'bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06]'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-white/[0.14] dark:text-white'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-hover)]'
               }`}
             >
-              <Columns className="h-3 w-3 text-indigo-400" />
+              <Columns className="h-3.5 w-3.5 text-emerald-500" />
               <span>Split</span>
             </button>
 
             <button
+              type="button"
               onClick={() => handleSelectPreset('office')}
               title="Expand 3D Office (35% / 65%)"
-              className={`flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium transition-all ${
+              className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
                 layoutState.preset === 'office'
-                  ? 'bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.06]'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-white/[0.14] dark:text-white'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-hover)]'
               }`}
             >
-              <PanelRightClose className="h-3 w-3 text-purple-400" />
+              <PanelRightClose className="h-3.5 w-3.5 text-purple-400" />
               <span>3D Office</span>
             </button>
           </div>
@@ -285,10 +288,11 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
           {/* Context-aware Maximize / Minimize Toggle Button */}
           <div className="hidden md:flex items-center gap-1">
             <button
+              type="button"
               onClick={handleToggleMaximize}
-              className={`flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white transition-colors ${
+              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--studio-text-muted)] hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)] transition-colors ${
                 layoutState.isMaximized
-                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/40'
+                  ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/35'
                   : ''
               }`}
               title={maxBtnTitle}
@@ -298,9 +302,11 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
             </button>
 
             <button
+              type="button"
               onClick={resetSplit}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.08] dark:hover:text-white transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--studio-text-muted)] hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)] transition-colors"
               title="Reset layout to 50% / 50% default"
+              aria-label="Reset layout to 50% / 50% default"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -348,7 +354,9 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
                   display: dims.showChat ? 'flex' : 'none',
                 }
           }
-          className={`relative h-full flex-col overflow-hidden border-r border-slate-200/80 dark:border-white/[0.08] transition-all duration-75 ${
+          className={`relative h-full flex-col overflow-hidden ${
+            isDragging ? 'transition-none will-change-[width]' : 'transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
+          } ${
             isMobile
               ? mobileTab === 'office'
                 ? 'hidden'
@@ -359,18 +367,25 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
           <SimplifiedChat />
         </div>
 
-        {/* Draggable Resizer Handle (Desktop only) */}
+        {/* Seamless Draggable Resizer Handle (Desktop only, zero dark gap stripe) */}
         {dims.showDivider && (
           <div
             onMouseDown={handleMouseDown}
             onDoubleClick={resetSplit}
             title="Drag to resize split view · Double click to reset"
-            className={`group relative z-30 hidden md:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center transition-colors ${
-              isDragging ? 'bg-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.8)]' : 'bg-transparent hover:bg-sky-400/40'
+            className={`group relative z-30 -mx-1 hidden md:flex w-2 shrink-0 cursor-col-resize items-center justify-center transition-colors ${
+              isDragging ? 'bg-sky-400/20' : 'bg-transparent hover:bg-sky-400/15'
             }`}
           >
-            {/* Visual Grip Handle */}
-            <div className="h-10 w-1 rounded-full bg-slate-300 dark:bg-white/20 group-hover:bg-sky-400 transition-colors shadow" />
+            {/* Subtle hairline + visual grip on hover */}
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/[0.08]" />
+            <div
+              className={`h-10 w-1 rounded-full transition-all ${
+                isDragging
+                  ? 'h-16 bg-sky-400 shadow-[0_0_12px_rgba(45,212,255,0.85)]'
+                  : 'opacity-0 group-hover:opacity-100 group-hover:h-14 group-hover:bg-sky-400'
+              }`}
+            />
           </div>
         )}
 
@@ -384,7 +399,9 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
                   display: dims.showOffice ? 'flex' : 'none',
                 }
           }
-          className={`relative h-full flex-1 flex-col overflow-hidden bg-slate-900 dark:bg-slate-950 transition-all duration-75 ${
+          className={`relative h-full flex-1 flex-col overflow-hidden bg-slate-900 dark:bg-slate-950 ${
+            isDragging ? 'transition-none will-change-[width]' : 'transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
+          } ${
             isMobile
               ? mobileTab === 'chat'
                 ? 'hidden'
@@ -392,9 +409,9 @@ export const UnifiedStudioTab: React.FC<UnifiedStudioTabProps> = ({ onSelectAgen
               : 'w-full md:w-auto'
           }`}
         >
-          {/* Simulation indicator positioned so it never collides with HUD or mobile legend */}
+          {/* Simulation indicator positioned so it never collides with HUD or bottom legend */}
           {isSimulating && (
-            <div className="pointer-events-none absolute right-2.5 bottom-16 sm:right-3 sm:bottom-14 md:bottom-3 z-10 flex items-center gap-1.5 rounded-xl border border-cyan-400/50 bg-[#040E26]/95 px-2.5 sm:px-3 py-1 text-[11px] font-mono text-cyan-300 shadow-[0_0_18px_rgba(0,180,255,0.22)]">
+            <div className="pointer-events-none absolute right-2.5 bottom-[74px] sm:right-3 sm:bottom-16 z-10 flex items-center gap-1.5 rounded-xl border border-cyan-400/50 bg-[#040E26]/95 px-2.5 sm:px-3 py-1 text-[11px] font-mono text-cyan-300 shadow-[0_0_18px_rgba(0,180,255,0.22)]">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-400" />
               <span>Simulation Active</span>
             </div>

@@ -5,13 +5,13 @@ import { useTelemetryStore } from '../../store/useTelemetryStore';
 
 export function Tabs<T extends string>({ tabs, value, onChange, id }: { tabs: { id: T; label: string; icon?: LucideIcon }[]; value: T; onChange: (t: T) => void; id: string }) {
   return (
-    <div className="relative flex h-9 shrink-0 items-stretch gap-0.5 border-b border-studio-border px-2">
+    <div className="relative flex h-10 shrink-0 items-stretch gap-1 border-b border-studio-border px-3">
       {tabs.map((t) => (
         <button key={t.id} type="button" onClick={() => onChange(t.id)}
-          className={`relative flex items-center gap-1.5 px-2.5 text-[12px] font-medium transition-colors ${value === t.id ? 'text-[var(--studio-text)]' : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-secondary)]'}`}>
-          {t.icon && <t.icon className="h-3.5 w-3.5" />}
+          className={`relative flex cursor-pointer items-center gap-2 px-3 text-[13px] font-medium transition-colors ${value === t.id ? 'text-[var(--studio-text)]' : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-secondary)]'}`}>
+          {t.icon && <t.icon className="h-4 w-4" />}
           {t.label}
-          {value === t.id && <motion.span layoutId={`tab-${id}`} className="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-sky-400" />}
+          {value === t.id && <motion.span layoutId={`tab-${id}`} className="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-sky-500" />}
         </button>
       ))}
     </div>
@@ -20,12 +20,12 @@ export function Tabs<T extends string>({ tabs, value, onChange, id }: { tabs: { 
 
 export function Card({ title, icon: Icon, actions, children, className = '' }: { title?: string; icon?: LucideIcon; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-xl border border-studio-border bg-studio-card p-3 ${className}`}>
+    <section className={`rounded-xl border border-studio-border bg-[var(--studio-card)] p-4 ${className}`}>
       {(title || actions) && (
-        <header className="mb-2.5 flex min-h-[20px] flex-wrap items-center gap-2">
-          {Icon && <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />}
+        <header className="mb-3 flex min-h-[24px] flex-wrap items-center gap-2">
+          {Icon && <Icon className="h-4 w-4 shrink-0 text-[var(--studio-text-muted)]" />}
           {title && <h3 className="typo-panel-heading min-w-0 truncate text-[var(--studio-text)]">{title}</h3>}
-          <div className="ml-auto flex flex-wrap shrink-0 items-center gap-1.5">{actions}</div>
+          <div className="ml-auto flex flex-wrap shrink-0 items-center gap-2">{actions}</div>
         </header>
       )}
       {children}
@@ -37,13 +37,13 @@ export function Button({ children, onClick, busy, variant = 'default', disabled,
   children: ReactNode; onClick?: () => void; busy?: boolean; variant?: 'default' | 'primary' | 'danger'; disabled?: boolean; title?: string; type?: 'button' | 'submit';
 }) {
   const styles = {
-    default: 'bg-white/[0.07] text-[var(--studio-text)] hover:bg-white/[0.12]',
-    primary: 'bg-sky-400 text-[#05222E] hover:bg-sky-300',
-    danger: 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25',
+    default: 'studio-pill text-[var(--studio-text)]',
+    primary: 'bg-sky-400 text-[#05222E] font-semibold shadow-sm hover:bg-sky-300',
+    danger: 'border border-rose-500/30 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25',
   }[variant];
   return (
     <button type={type} onClick={onClick} disabled={disabled || busy} title={title}
-      className={`inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium leading-none transition-colors disabled:opacity-50 ${styles}`}>
+      className={`inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg px-3.5 text-[13px] font-medium leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${styles}`}>
       {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
       {children}
     </button>
@@ -51,11 +51,11 @@ export function Button({ children, onClick, busy, variant = 'default', disabled,
 }
 
 /**
- * One control height (28px) for every input, select and button, so mixed rows
+ * One control height (36px) for every input, select and button, so mixed rows
  * always share a common baseline. Text areas opt out and grow vertically.
  */
-export const CONTROL_H = 'h-7';
-export const controlClass = 'inline-flex items-center rounded-lg border border-studio-border bg-black/35 px-2.5 text-[13px] text-[var(--studio-text)] focus:border-sky-400/75 focus:outline-none';
+export const CONTROL_H = 'h-9';
+export const controlClass = 'inline-flex items-center rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 text-[13.5px] text-[var(--studio-text)] transition-colors focus:border-sky-500/75 focus:outline-none';
 
 const field = `w-full ${controlClass} placeholder:text-[var(--studio-text-muted)]`;
 
@@ -146,10 +146,10 @@ export function Select({
                 role="option"
                 aria-selected={active}
                 onClick={() => selectValue(opt.value)}
-                className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors ${
+                className={`flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors ${
                   active
                     ? 'bg-sky-400/15 font-medium text-sky-300'
-                    : 'text-[var(--studio-text-secondary)] hover:bg-white/[0.06] hover:text-[var(--studio-text)]'
+                    : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-hover)] hover:text-[var(--studio-text)]'
                 }`}
               >
                 <span className="truncate">{opt.label}</span>
@@ -172,7 +172,7 @@ export function Chip({ children, tone = 'neutral', title }: { children: ReactNod
     warn: 'border-amber-400/30 bg-amber-400/10 text-amber-300',
     bad: 'border-rose-400/30 bg-rose-400/10 text-rose-300',
   }[tone];
-  return <span title={title} className={`inline-flex h-[20px] items-center gap-1 rounded-md border px-1.5 font-mono text-[12px] font-normal leading-none ${tones}`}>{children}</span>;
+  return <span title={title} className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 font-mono text-[12px] font-normal leading-none ${tones}`}>{children}</span>;
 }
 
 /** Status is never color alone: icon + label + color. */
@@ -187,7 +187,7 @@ export function StatusPill({ status, label }: { status: 'good' | 'warn' | 'bad';
 
 export function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-studio-border bg-studio-card px-3.5 py-2.5">
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-studio-border bg-[var(--studio-card)] px-4 py-3.5 transition-colors hover:border-[var(--studio-border-strong)]">
       <div className="typo-metadata truncate uppercase tracking-[0.04em] text-[var(--studio-text-muted)]" title={label}>
         {label}
       </div>
@@ -232,13 +232,13 @@ export function BarSeries({ points, color = 'var(--chart-a)', format, height = 7
   return (
     <div className="relative pt-1">
       <div
-        className="relative flex items-end gap-1.5 border-b border-white/10 px-0.5"
+        className="relative flex items-end gap-1.5 border-b border-studio-border px-0.5"
         style={{ height }}
         onMouseLeave={() => setHover(null)}
       >
         {/* Subtle horizontal reference lines */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-white/[0.05]" />
-        <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-white/[0.04]" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-studio-border/50" />
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-studio-border/40" />
 
         {points.map((p, i) => {
           const active = p.value > 0;
@@ -251,12 +251,12 @@ export function BarSeries({ points, color = 'var(--chart-a)', format, height = 7
               onMouseEnter={() => setHover(i)}
             >
               {/* Background slot track so each day column reads clearly even at $0 */}
-              <div className="relative flex h-full w-full items-end justify-center rounded-t-[4px] bg-white/[0.02] transition-colors group-hover:bg-white/[0.05]">
+              <div className="relative flex h-full w-full items-end justify-center rounded-t-[4px] bg-[var(--pill-bg)]/50 transition-colors group-hover:bg-[var(--pill-hover)]">
                 <div
                   className="w-full max-w-[18px] rounded-t-[3px] transition-[height,opacity] duration-300"
                   style={{
                     height: active ? `${pct}%` : '2px',
-                    background: active ? color : 'rgba(255,255,255,0.12)',
+                    background: active ? color : 'var(--studio-border)',
                     opacity: hover === null || isHovered ? 1 : 0.45,
                   }}
                 />
@@ -272,7 +272,7 @@ export function BarSeries({ points, color = 'var(--chart-a)', format, height = 7
       </div>
       {hover !== null && points[hover] && (
         <div
-          className="glass pointer-events-none absolute -top-1 z-10 rounded-md px-2 py-1 font-mono text-[10.5px] text-[var(--studio-text)] shadow-lg"
+          className="studio-popover pointer-events-none absolute -top-1 z-10 rounded-md px-2 py-1 font-mono text-[10.5px] text-[var(--studio-text)]"
           style={{
             left: `${Math.min(88, Math.max(12, ((hover + 0.5) / points.length) * 100))}%`,
             transform: 'translate(-50%, -100%)',
@@ -298,7 +298,7 @@ export function HBarList({ rows, format, color = 'var(--chart-a)' }: { rows: { k
             <span className="truncate font-mono text-[var(--studio-text)]">{r.label}</span>
             <span className="shrink-0 tabular-nums text-[var(--studio-text-secondary)]">{format(r.value)}{r.sub ? <span className="text-[var(--studio-text-muted)]"> · {r.sub}</span> : null}</span>
           </div>
-          <div className="mt-0.5 h-[6px] rounded-full bg-white/[0.05]">
+          <div className="mt-0.5 h-[6px] rounded-full bg-[var(--pill-bg)]">
             <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(1.5, (r.value / max) * 100)}%`, background: color }} />
           </div>
         </div>

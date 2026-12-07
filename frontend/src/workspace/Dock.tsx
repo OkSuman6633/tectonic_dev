@@ -68,7 +68,7 @@ function DockIcon({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.96 }}
             transition={{ duration: 0.12 }}
-            className="glass pointer-events-none absolute -top-9 hidden md:inline-flex h-6 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text)]"
+            className="studio-popover pointer-events-none absolute -top-9 hidden md:inline-flex h-6 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text)]"
           >
             {label}
           </motion.span>
@@ -91,7 +91,7 @@ function DockIcon({
         aria-label={!magnify ? `Switch to ${def.title}` : solo ? `Back to all windows from ${def.title}` : `Open ${def.title} full size`}
         aria-pressed={magnify ? solo : focused}
         title={def.title}
-        className={`relative flex items-center justify-center rounded-[24%] shadow-[0_6px_14px_-6px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.35)] ${minimized ? 'opacity-80' : ''} ${(magnify ? solo : focused && running) ? 'ring-2 ring-sky-300/80 ring-offset-1 ring-offset-transparent' : ''}`}
+        className={`relative flex cursor-pointer items-center justify-center rounded-[24%] shadow-[0_6px_14px_-6px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.35)] ${minimized ? 'opacity-80' : ''} ${(magnify ? solo : focused && running) ? 'ring-2 ring-sky-300/80 ring-offset-1 ring-offset-transparent' : ''}`}
       >
         <motion.span
           style={magnify ? { width: glyph, height: glyph } : { width: baseSize * 0.46, height: baseSize * 0.46 }}
@@ -106,10 +106,20 @@ function DockIcon({
         )}
       </motion.button>
       {/* Running indicator */}
-      <span className={`mt-1 h-1 w-1 rounded-full transition-opacity ${running ? 'bg-[var(--studio-text)] opacity-70' : 'opacity-0'}`} />
+      <span
+        className={`mt-1 h-1 rounded-full transition-all duration-200 ${
+          solo
+            ? 'w-3 bg-sky-400 shadow-[0_0_8px_rgba(45,212,255,0.85)]'
+            : running
+              ? 'w-1 bg-[var(--studio-text)] opacity-75'
+              : 'w-1 opacity-0'
+        }`}
+      />
     </div>
   );
 }
+
+const DOCK_DIVIDERS_AFTER = new Set<WindowId>(['events', 'inspector']);
 
 /** macOS-style floating dock: every window has an icon; open/minimized windows show a dot. */
 import { getDockGeometry } from './mobileWorkspaceLayout';
@@ -141,7 +151,12 @@ export function Dock({ onSelectAgent: _onSelectAgent }: { onSelectAgent?: (id: s
         }`}
       >
         {ALL_WINDOWS.map((id) => (
-          <DockIcon key={id} id={id} mouseX={mouseX} baseSize={baseSize} maxSize={maxSize} magnify={magnify} />
+          <div key={id} className="flex shrink-0 items-end gap-1.5 sm:gap-2.5">
+            <DockIcon id={id} mouseX={mouseX} baseSize={baseSize} maxSize={maxSize} magnify={magnify} />
+            {DOCK_DIVIDERS_AFTER.has(id) && (
+              <span aria-hidden="true" className="mb-3 h-6 w-px shrink-0 bg-[var(--studio-border)]" />
+            )}
+          </div>
         ))}
       </motion.nav>
     </footer>

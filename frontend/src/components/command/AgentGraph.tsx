@@ -48,11 +48,11 @@ function Toolbar({ onRelayout }: { onRelayout: () => void }) {
   const statusColor = status === 'open' ? '#10b981' : status === 'connecting' ? '#f59e0b' : '#64748b';
   const statusLabel = status === 'open' ? 'Live' : status === 'connecting' ? 'Connecting' : 'Offline';
 
-  const btn = 'flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/5 hover:text-[var(--studio-text)] disabled:opacity-40';
+  const btn = 'flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)] disabled:cursor-not-allowed disabled:opacity-40';
 
   return (
-    <div className="pointer-events-none absolute left-3 right-3 top-3 z-10 flex items-center justify-between gap-2 overflow-hidden">
-      <div className="pointer-events-auto flex h-8 shrink-0 items-center gap-2.5 overflow-x-auto no-scrollbar rounded-lg border border-studio-border bg-studio-surface/85 px-2.5 shadow-lg backdrop-blur-md">
+    <div className="pointer-events-none absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center justify-between gap-2">
+      <div className="glass pointer-events-auto flex max-w-full min-h-8 shrink-0 items-center gap-2.5 overflow-x-auto no-scrollbar rounded-xl px-2.5 py-1">
         <div className="typo-status flex shrink-0 items-center gap-1.5 whitespace-nowrap" title="Telemetry WebSocket: /ws/telemetry">
           <span className="relative flex h-2 w-2 shrink-0">
             {status === 'open' && <span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-60" style={{ background: statusColor }} />}
@@ -78,7 +78,7 @@ function Toolbar({ onRelayout }: { onRelayout: () => void }) {
         )}
       </div>
 
-      <div className="pointer-events-auto flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-studio-border bg-studio-surface/85 p-0.5 shadow-lg backdrop-blur-md">
+      <div className="glass pointer-events-auto ml-auto flex max-w-full h-8 shrink-0 items-center gap-0.5 rounded-xl p-0.5">
         <button type="button" className={btn} onClick={onRelayout} title="Re-run auto layout and fit view">
           <LayoutGrid className="h-3.5 w-3.5 shrink-0" /> Layout
         </button>
@@ -116,11 +116,11 @@ function EmptyState({ compact }: { compact: boolean }) {
         initial={{ opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0 }}
-        className="pointer-events-auto absolute left-1/2 top-16 z-10 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-studio-border bg-studio-surface/90 px-3.5 py-2 text-[13px] text-[var(--studio-text-secondary)] shadow-lg backdrop-blur-md"
+        className="glass pointer-events-auto absolute left-1/2 top-20 sm:top-16 z-10 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2.5 rounded-xl px-3.5 py-2 text-[13px] text-[var(--studio-text-secondary)]"
       >
-        <Building2 className="h-4 w-4 text-violet-300" />
-        <span>Shared modules are on the floor. Agents appear above them as they spawn.</span>
-        <button type="button" onClick={() => void startSimulation()} className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[12px] font-medium text-sky-300 hover:bg-sky-500/20">
+        <Building2 className="h-4 w-4 shrink-0 text-violet-300" />
+        <span className="text-center">Shared modules are on the floor. Agents appear above them as they spawn.</span>
+        <button type="button" onClick={() => void startSimulation()} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/12 px-2.5 py-1 text-[12px] font-medium text-sky-300 transition-colors hover:bg-sky-500/20">
           <Play className="h-3 w-3" /> Simulate office
         </button>
       </motion.div>
@@ -131,10 +131,10 @@ function EmptyState({ compact }: { compact: boolean }) {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
-      className="pointer-events-none absolute inset-0 flex items-center justify-center"
+      className="pointer-events-none absolute inset-0 flex items-center justify-center p-4"
     >
-      <div className="pointer-events-auto max-w-sm rounded-xl border border-studio-border bg-studio-surface/80 p-6 text-center backdrop-blur-md">
-        <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-studio-border bg-studio-card">
+      <div className="glass pointer-events-auto w-full max-w-sm rounded-2xl p-5 sm:p-6 text-center">
+        <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-studio-border bg-studio-card shadow-inner">
           {status === 'open' ? <Radio className="h-5 w-5 text-emerald-400" /> : <Workflow className="h-5 w-5 text-slate-400" />}
         </div>
         <h3 className="typo-panel-heading text-[var(--studio-text)]">No agents on the floor yet</h3>
@@ -146,7 +146,7 @@ function EmptyState({ compact }: { compact: boolean }) {
         <button
           type="button"
           onClick={() => void startSimulation()}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-[12px] font-medium text-sky-300 hover:bg-sky-500/20"
+          className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/12 px-3 py-1.5 text-[12px] font-medium text-sky-300 transition-colors hover:bg-sky-500/20"
         >
           <Play className="h-3.5 w-3.5" /> Simulate a build run
         </button>

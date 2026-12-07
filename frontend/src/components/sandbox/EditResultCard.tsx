@@ -55,9 +55,9 @@ export const EditResultCard: React.FC<{ edit: SandboxEditView; content: string; 
   const Icon = style.icon;
   const prompts = (edit.prompts ?? []).filter((p) => p.prompt || p.error);
   return (
-    <div className={`w-full rounded-2xl border p-3 text-[13px] ${style.tone}`}>
-      <div className="mb-1.5 flex items-center gap-2">
-        <Icon className={`h-4 w-4 ${style.accent}`} />
+    <div className={`w-full min-w-0 overflow-hidden rounded-2xl border p-3 text-[13px] ${style.tone}`}>
+      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+        <Icon className={`h-4 w-4 shrink-0 ${style.accent}`} />
         <span className={`typo-panel-heading ${style.accent}`}>{style.title}</span>
         {edit.undone && <span className="typo-status rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300">undone</span>}
         {edit.recovered && (
@@ -79,7 +79,7 @@ export const EditResultCard: React.FC<{ edit: SandboxEditView; content: string; 
         )}
       </div>
 
-      <div className="text-slate-200">
+      <div className="min-w-0 max-w-full overflow-hidden text-[var(--studio-text)]">
         <MarkdownContent content={content} />
       </div>
 

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import {
-  User,
+  ArrowDown,
+  ArrowUpRight,
   Send,
   Zap,
   Sparkles,
@@ -12,7 +13,6 @@ import {
   MessageSquare,
   Hammer,
   Plus,
-  CornerDownLeft,
   Square,
   History,
   PanelLeftClose,
@@ -62,28 +62,28 @@ const readHistoryOpen = (): boolean => {
 const LAUNCHPAD_CARDS = [
   {
     id: 'social-team',
-    badge: 'Pre-built · Ready now',
-    title: 'Run your pre-built Social Ideation Team',
-    desc: 'Competitor scout, trend analyst & content strategist already provisioned in your workspace.',
-    cta: 'Load @social_media_content_ideation',
+    badge: 'Pre-built',
+    title: 'Social Ideation Team',
+    desc: 'Competitor scout, trend analyst & content strategist ready to run.',
+    cta: 'Load team',
     icon: Sparkles,
     color: 'from-emerald-500/20 to-teal-500/20 text-emerald-500 dark:text-emerald-400 border-emerald-500/30',
   },
   {
     id: 'build-goal',
-    badge: '7-Step Architect',
-    title: 'Build a new agent from a 1-line goal',
-    desc: 'Describe what you want in plain English—Tectonic designs cards, writes Python & verifies AST.',
-    cta: 'Start with 1-line goal',
+    badge: '7-Step Build',
+    title: 'Build a New Agent',
+    desc: 'Describe a workflow in plain English — designs cards, Python & AST.',
+    cta: 'Start goal',
     icon: Hammer,
     color: 'from-sky-500/20 to-blue-500/20 text-sky-500 dark:text-sky-400 border-sky-500/30',
   },
   {
     id: 'live-tour',
-    badge: '15s Tour · Zero API cost',
-    title: 'Watch a 15-second live 3D simulation',
-    desc: 'See agents collaborate across Guardrails, Memory, Codegen & Visual Studio in real time.',
-    cta: 'Play 3D Office tour',
+    badge: '15s Tour',
+    title: '3D Office Simulation',
+    desc: 'Watch agents collaborate across Guardrails, Memory & Codegen live.',
+    cta: 'Play tour',
     icon: Play,
     color: 'from-violet-500/20 to-indigo-500/20 text-violet-500 dark:text-violet-400 border-violet-500/30',
   },
@@ -95,7 +95,7 @@ const QUICK_ONE_LINERS = [
   'Design a multi-agent RAG research assistant with cited summaries',
 ];
 
-const CopyButton: React.FC<{ text: string }> = ({ text }) => {
+const CopyButton: React.FC<{ text: string }> = React.memo(({ text }) => {
   const [done, setDone] = useState(false);
   return (
     <button
@@ -106,41 +106,138 @@ const CopyButton: React.FC<{ text: string }> = ({ text }) => {
           setTimeout(() => setDone(false), 1200);
         }).catch(() => {});
       }}
-      className="p-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-white/10 transition-colors"
+      className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--pill-hover)] transition-colors"
       title="Copy response"
     >
-      {done ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+      {done ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+      <span>{done ? 'Copied' : 'Copy'}</span>
     </button>
   );
-};
+});
+
+const SimplifiedMessageRow = React.memo<{
+  msg: ChatMessage;
+  isChatLoading: boolean;
+  onContinueConnect: (channel: 'chat', messageId: string) => void;
+}>(({ msg, isChatLoading, onContinueConnect }) => {
+  const isUser = msg.sender === 'user';
+  const isSystem = msg.sender === 'system';
+
+  if (isSystem) {
+    return (
+      <div className="animate-msg-in flex justify-center py-0.5">
+        <div className="studio-pill rounded-full px-3.5 py-1 text-xs text-[var(--studio-text-secondary)] max-w-lg text-center">
+          <MarkdownContent content={msg.content} isUser={false} />
+        </div>
+      </div>
+    );
+  }
+
+  if (isUser) {
+    return (
+      <div className="animate-msg-in flex justify-end">
+        <div className="flex flex-col items-end min-w-0 max-w-[88%] md:max-w-[78%] space-y-1">
+          {msg.agentTarget && (
+            <span className="rounded-full bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+              → @{msg.agentTarget}
+            </span>
+          )}
+          <div className="max-w-full overflow-hidden rounded-2xl rounded-tr-[5px] bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-600 dark:from-sky-500/22 dark:via-indigo-500/22 dark:to-violet-500/20 px-3.5 py-2.5 text-white dark:text-[var(--studio-text)] border border-white/20 dark:border-sky-400/25 shadow-[0_8px_22px_-10px_rgba(14,165,233,0.45)] break-words [overflow-wrap:anywhere]">
+            {msg.content && <MarkdownContent content={msg.content} isUser />}
+            {msg.attachments && msg.attachments.length > 0 && (
+              <div className="mt-2">
+                <AttachmentChips files={msg.attachments} onDark />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="animate-msg-in group flex items-start gap-2.5">
+      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-studio-border bg-[var(--glass-card-bg)] shadow-sm">
+        <ChatbotAvatar className="h-5 w-5" />
+      </div>
+
+      <div className="min-w-0 flex-1 space-y-2.5 pt-0.5">
+        {msg.content && (
+          <div className="max-w-full overflow-hidden break-words [overflow-wrap:anywhere]">
+            <MarkdownContent content={msg.content} isUser={false} />
+          </div>
+        )}
+
+        {msg.attachments && msg.attachments.length > 0 && (
+          <AttachmentChips files={msg.attachments} onDark={false} />
+        )}
+
+        <GeneratedImages images={msg.images} />
+        {msg.webSearchResults && <WebSearchResultsCard data={msg.webSearchResults} />}
+        {msg.autopilot && <AutopilotAnswerCard run={msg.autopilot} />}
+        {msg.designIdeas && <IdeasCard ideas={msg.designIdeas} />}
+        {msg.designReview && <ReviewCard review={msg.designReview} />}
+        {msg.codeReview && <ReviewCard review={msg.codeReview} />}
+        {msg.architectureSpec && <SpecCard spec={msg.architectureSpec} />}
+
+        {msg.trace && msg.trace.length > 0 && (
+          <CallTrace steps={msg.trace} />
+        )}
+
+        {msg.connectorNotice && (
+          <ConnectorNoticeCard
+            view={msg.connectorNotice}
+            busy={isChatLoading}
+            onContinue={() => onContinueConnect('chat', msg.id)}
+          />
+        )}
+
+        {msg.decisionGroup && (
+          <DecisionCardGroup decisionGroup={msg.decisionGroup} />
+        )}
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1 text-[12px] font-mono text-[var(--studio-text-muted)]">
+          {msg.agentTarget && (
+            <span className="rounded-md bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+              @{msg.agentTarget}
+            </span>
+          )}
+          {msg.content && <CopyButton text={msg.content} />}
+          <span className="opacity-75">{msg.timestamp}</span>
+        </div>
+      </div>
+    </div>
+  );
+});
 
 export const SimplifiedChat: React.FC = () => {
+  const chatMessages = useAgentStudioStore((s) => s.chatMessages);
+  const isChatLoading = useAgentStudioStore((s) => s.isChatLoading);
+  const isGeneratingAgent = useAgentStudioStore((s) => s.isGeneratingAgent);
+  const pendingFiles = useAgentStudioStore((s) => s.pendingFiles);
+  const chatTarget = useAgentStudioStore((s) => s.chatTarget);
+  const conversations = useAgentStudioStore((s) => s.conversations);
+  const activeConversationId = useAgentStudioStore((s) => s.activeConversationId);
+  const agentDirectory = useAgentStudioStore((s) => s.agentDirectory);
   const {
-    chatMessages,
     sendArchitectMessage,
     stopExecution,
-    isChatLoading,
-    isGeneratingAgent,
-    pendingFiles,
     setCurrentAgentPhase,
     refreshDirectory,
-    chatTarget,
     setChatTarget,
     refreshCreatedAgents,
     setSelectedAgent,
     setActiveTab,
     continueAfterConnect,
     startNewBuilderSession,
-    conversations,
-    activeConversationId,
-  } = useAgentStudioStore();
+  } = useAgentStudioStore.getState();
 
   const [inputVal, setInputVal] = useState('');
   const [autopilot, setAutopilot] = useState(readAutopilot);
   const [historyOpen, setHistoryOpen] = useState(readHistoryOpen);
   const [isWide, setIsWide] = useState(true);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const isSimulating = useTelemetryStore((s) => s.isSimulating);
-  const agentDirectory = useAgentStudioStore((s) => s.agentDirectory);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -177,12 +274,12 @@ export const SimplifiedChat: React.FC = () => {
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [inputVal]);
 
-  // Scroll to bottom smoothly when messages or loading state changes
+  // Scroll to bottom smoothly when messages settle, instant during rapid stream ticks
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({
         top: scrollRef.current.scrollHeight,
-        behavior: 'smooth',
+        behavior: isChatLoading ? 'auto' : 'smooth',
       });
     }
   }, [chatMessages, isChatLoading, isGeneratingAgent]);
@@ -282,46 +379,50 @@ export const SimplifiedChat: React.FC = () => {
   return (
     <div
       ref={rootRef}
-      className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] text-slate-900 dark:text-[var(--studio-text)] transition-colors"
+      className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] text-[var(--studio-text)] transition-colors"
     >
-      {/* Ambient iOS-style refractive glow layer */}
+      {/* Ambient refractive glow layers + dot-matrix grid (twinkles like stars while processing) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl"
+        className={`studio-dot-grid pointer-events-none absolute inset-0 z-0 ${
+          isChatLoading || isGeneratingAgent ? 'is-processing' : ''
+        }`}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl"
+        className="pointer-events-none absolute -top-28 -left-24 z-0 h-80 w-80 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.16) 0%, transparent 70%)' }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl"
+        className="pointer-events-none absolute top-1/3 -right-24 z-0 h-80 w-80 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.16) 0%, transparent 70%)' }}
       />
 
-      {/* Top Conversation Bar */}
-      <div className="relative z-20 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/80 dark:border-white/10 bg-white/55 dark:bg-slate-900/50 px-3 backdrop-blur-xl">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Top Conversation Bar (aligned with right 3D HUD height/clearance) */}
+      <div className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-2 bg-[var(--studio-surface)]/70 backdrop-blur-md px-3 sm:px-4">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={toggleHistory}
-            className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-all shrink-0 ${
+            className={`flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors shrink-0 ${
               historyOpen
                 ? 'border-sky-500/40 bg-sky-500/15 text-sky-800 dark:text-sky-200'
-                : 'border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-white/10'
+                : 'studio-pill text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
             }`}
             title={historyOpen ? 'Hide conversation history' : 'Show conversation history'}
           >
             {historyOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
-            <History className="h-3.5 w-3.5 hidden sm:inline" />
+            <History className="h-3 w-3 hidden sm:inline" />
             <span>History</span>
             {conversations.length > 0 && (
-              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-900/10 dark:bg-white/15 px-1 font-mono text-[10px]">
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-900/10 dark:bg-white/15 px-1 font-mono text-[10.5px]">
                 {conversations.length}
               </span>
             )}
           </button>
 
-          <span className="truncate text-[12px] font-medium text-slate-700 dark:text-slate-300" title={activeConversation?.title}>
+          <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--studio-text-secondary)]" title={activeConversation?.title}>
             {activeConversation?.title ?? 'New Conversation'}
           </span>
         </div>
@@ -329,7 +430,7 @@ export const SimplifiedChat: React.FC = () => {
         <button
           type="button"
           onClick={() => void startNewBuilderSession()}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 text-[11.5px] font-semibold text-sky-800 dark:text-sky-200 transition-all"
+          className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 text-[11.5px] font-semibold text-sky-800 dark:text-sky-200 transition-colors"
           title="Start a new conversation (empties 3D view)"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -338,7 +439,7 @@ export const SimplifiedChat: React.FC = () => {
       </div>
 
       {/* Main Split: Collapsible Conversation History + Chat Stream */}
-      <div className="relative flex flex-1 min-h-0 overflow-hidden">
+      <div className="relative z-10 flex flex-1 min-h-0 overflow-hidden">
         {historyOpen && isWide && (
           <ConversationHistoryPanel onClose={toggleHistory} />
         )}
@@ -358,87 +459,86 @@ export const SimplifiedChat: React.FC = () => {
           {/* Main Conversation Stream */}
           <div
             ref={scrollRef}
-            className="flex-1 overflow-y-auto px-3 py-4 sm:px-4 sm:py-6 md:px-8 no-scrollbar scroll-smooth"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+            }}
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-5 sm:py-4 no-scrollbar scroll-smooth"
           >
-        <div className="mx-auto max-w-3xl space-y-6 pb-44 sm:pb-36">
-          <AnimatePresence mode="popLayout">
-            {isWelcome ? (
-              <motion.div
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96 }}
-                className="flex flex-col items-center pt-8 md:pt-14 text-center"
-              >
-                {/* Gemini-style Hero Header */}
-                <div className="relative mb-6">
-                  <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-sky-400 to-indigo-500 opacity-25 blur-xl animate-pulse" />
-                  <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-white/70 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 shadow-[0_10px_30px_-10px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_10px_30px_-10px_rgba(0,0,0,0.5)] backdrop-blur-2xl backdrop-saturate-150">
-                    <ChatbotAvatar className="h-10 w-10" />
+        <div className="mx-auto max-w-3xl space-y-4 pb-2">
+          {isWelcome ? (
+              <div className="animate-msg-in flex flex-col items-center pt-2 md:pt-5 text-center">
+                {/* Gemini-style Compact Hero Header with 3D Robot */}
+                <div className="relative mb-3">
+                  <div
+                    className="pointer-events-none absolute -inset-4 rounded-full opacity-75"
+                    style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.35) 0%, rgba(99, 102, 241, 0.22) 45%, transparent 75%)' }}
+                  />
+                  <div className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--glass-card-bg)] border border-studio-border shadow-[0_10px_28px_-10px_rgba(99,102,241,0.45),inset_0_1px_0_var(--glass-highlight)]">
+                    <ChatbotAvatar className="h-8 w-8" />
                   </div>
                 </div>
 
-                <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-slate-900 dark:text-white mb-2.5">
-                  Hello, Architect.
+                <h1 className="text-2xl md:text-[30px] font-semibold tracking-tight leading-[1.15] bg-gradient-to-r from-sky-500 via-indigo-500 to-fuchsia-500 dark:from-sky-300 dark:via-indigo-300 dark:to-fuchsia-300 bg-clip-text text-transparent mb-1">
+                  Hello, Architect
                 </h1>
-                <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed mb-7">
-                  Pick a launchpad path below—run your pre-built team, design a new agent from one sentence, or watch the 3D office live.
+                <p className="text-sm md:text-[15px] font-medium text-[var(--studio-text-secondary)] max-w-md mx-auto leading-relaxed mb-4">
+                  What would you like to build or run today?
                 </p>
 
-                {/* 3-Card Launchpad */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 w-full text-left">
+                {/* 3-Card Bento Launchpad */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full text-left">
                   {LAUNCHPAD_CARDS.map((card) => {
                     const activeTour = card.id === 'live-tour' && isSimulating;
                     return (
-                      <motion.button
+                      <button
                         key={card.id}
                         type="button"
-                        whileHover={{ scale: 1.015, y: -2 }}
-                        whileTap={{ scale: 0.985 }}
                         onClick={() => handleLaunchpadClick(card.id)}
-                        className={`group flex flex-col justify-between p-4 rounded-2xl backdrop-blur-2xl backdrop-saturate-150 border shadow-[0_6px_20px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.45)] transition-all text-left ${
+                        className={`group relative flex cursor-pointer flex-col justify-between overflow-hidden p-3 rounded-2xl border shadow-[inset_0_1px_0_var(--glass-highlight),0_8px_22px_-12px_rgba(15,23,42,0.16)] transition-[transform,colors,border-color] duration-150 ease-out hover:-translate-y-0.5 active:scale-[0.985] text-left ${
                           activeTour
-                            ? 'bg-violet-500/15 dark:bg-violet-500/15 border-violet-500/50'
-                            : 'bg-white/75 hover:bg-white/95 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border-white/85 dark:border-white/12 hover:border-sky-500/50'
+                            ? 'bg-violet-500/15 border-violet-500/50'
+                            : 'bg-[var(--glass-card-bg)] hover:bg-[var(--glass-card-hover)] border-studio-border hover:border-sky-400/50'
                         }`}
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-2 mb-3">
-                            <div className={`p-2 rounded-xl bg-gradient-to-br border ${card.color} shrink-0`}>
-                              <card.icon className="w-4 h-4" />
+                          <div className="flex items-center justify-between gap-1.5 mb-2">
+                            <div className={`p-1.5 rounded-lg bg-gradient-to-br border ${card.color} shrink-0`}>
+                              <card.icon className="w-3.5 h-3.5" />
                             </div>
-                            <span className="rounded-full bg-slate-900/5 dark:bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300">
-                              {activeTour ? 'Playing now…' : card.badge}
+                            <span className="rounded-full bg-[var(--pill-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--studio-text-muted)] truncate">
+                              {activeTour ? 'Playing…' : card.badge}
                             </span>
                           </div>
-                          <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100 group-hover:text-sky-600 dark:group-hover:text-sky-300 transition-colors leading-snug">
+                          <h2 className="text-[13px] font-semibold text-[var(--studio-text)] group-hover:text-sky-600 dark:group-hover:text-sky-300 transition-colors leading-snug">
                             {card.title}
                           </h2>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                          <p className="text-[11.5px] text-[var(--studio-text-muted)] mt-1 leading-snug">
                             {card.desc}
                           </p>
                         </div>
 
-                        <div className="mt-4 flex items-center justify-between gap-2 pt-2.5 border-t border-slate-900/5 dark:border-white/10">
-                          <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                        <div className="mt-2.5 flex items-center justify-between gap-1.5 pt-1">
+                          <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 truncate">
                             {activeTour ? 'Stop simulation' : card.cta}
                           </span>
-                          <CornerDownLeft className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 transition-transform group-hover:translate-x-0.5" />
+                          <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-sky-500 dark:text-sky-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                         </div>
-                      </motion.button>
+                      </button>
                     );
                   })}
                 </div>
 
-                {/* Secondary quick actions: inspect pre-built team without spending LLM tokens or pick a 1-line starter */}
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                {/* Secondary quick actions (single compact row) */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => void openAgent('social_media_content_ideation', 'inspector')}
-                    className="rounded-full border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors"
+                    className="cursor-pointer rounded-full border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors"
                   >
                     Inspect Social Ideation Code
                   </button>
-                  {QUICK_ONE_LINERS.map((prompt, idx) => (
+                  {QUICK_ONE_LINERS.slice(0, 2).map((prompt, idx) => (
                     <button
                       key={idx}
                       type="button"
@@ -447,153 +547,51 @@ export const SimplifiedChat: React.FC = () => {
                         setInputVal(prompt);
                         inputRef.current?.focus();
                       }}
-                      className="max-w-[260px] truncate rounded-full border border-slate-900/10 dark:border-white/12 bg-white/65 dark:bg-white/[0.05] hover:bg-white dark:hover:bg-white/10 px-3 py-1 text-[11px] text-slate-700 dark:text-slate-300 transition-colors"
+                      className="studio-pill max-w-[210px] cursor-pointer truncate rounded-full px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]"
                       title={prompt}
                     >
                       “{prompt}”
                     </button>
                   ))}
                 </div>
-              </motion.div>
-            ) : (
-              chatMessages.map((msg, idx) => {
-                const isUser = msg.sender === 'user';
-                const isSystem = msg.sender === 'system';
+              </div>
+          ) : (
+            chatMessages.map((msg, idx) => (
+              <SimplifiedMessageRow
+                key={msg.id || idx}
+                msg={msg}
+                isChatLoading={isChatLoading}
+                onContinueConnect={continueAfterConnect}
+              />
+            ))
+          )}
 
-                if (isSystem) {
-                  return (
-                    <div key={msg.id || idx} className="flex justify-center py-2">
-                      <div className="rounded-full bg-white/75 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 px-4 py-1 text-xs text-slate-700 dark:text-slate-300 max-w-lg text-center backdrop-blur-xl shadow-sm">
-                        <MarkdownContent content={msg.content} isUser={false} />
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <motion.div
-                    key={msg.id || idx}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.2 }}
-                    className={`group flex gap-3.5 md:gap-4 ${isUser ? 'justify-end' : 'justify-start'}`}
-                  >
-                    {!isUser && (
-                      <div className="mt-1 shrink-0">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/70 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 shadow-sm backdrop-blur-xl">
-                          <ChatbotAvatar className="h-6 w-6" />
-                        </div>
-                      </div>
-                    )}
-
-                    <div className={`flex flex-col min-w-0 max-w-[88%] md:max-w-[82%] space-y-1.5 ${isUser ? 'items-end' : 'items-start'}`}>
-                      {/* Message Meta Info */}
-                      <div className="flex items-center gap-2 px-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                        {msg.agentTarget && (
-                          <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.2 text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold backdrop-blur-md">
-                            {isUser ? '→ ' : ''}@{msg.agentTarget}
-                          </span>
-                        )}
-                        <span>{msg.timestamp}</span>
-                        {!isUser && msg.content && <CopyButton text={msg.content} />}
-                      </div>
-
-                      {/* Message Bubble Body */}
-                      <div
-                        className={`p-4 rounded-[22px] break-words [overflow-wrap:anywhere] text-[14px] md:text-[15px] leading-relaxed transition-all ${
-                          isUser
-                            ? 'bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-600 text-white rounded-tr-md shadow-[0_10px_28px_-8px_rgba(14,165,233,0.5)] border border-white/25 dark:border-sky-300/20 backdrop-blur-xl'
-                            : 'bg-white/78 dark:bg-slate-900/65 border border-white/85 dark:border-white/12 text-slate-900 dark:text-slate-100 rounded-tl-md shadow-[0_10px_30px_-10px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_10px_30px_-10px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150'
-                        }`}
-                      >
-                        {msg.content && <MarkdownContent content={msg.content} isUser={isUser} />}
-                        
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="mt-2.5">
-                            <AttachmentChips files={msg.attachments} onDark={isUser} />
-                          </div>
-                        )}
-
-                        <GeneratedImages images={msg.images} />
-                        {msg.webSearchResults && <WebSearchResultsCard data={msg.webSearchResults} />}
-                        {msg.autopilot && <AutopilotAnswerCard run={msg.autopilot} />}
-                        {msg.designIdeas && <IdeasCard ideas={msg.designIdeas} />}
-                        {msg.designReview && <ReviewCard review={msg.designReview} />}
-                        {msg.codeReview && <ReviewCard review={msg.codeReview} />}
-                        {msg.architectureSpec && <SpecCard spec={msg.architectureSpec} />}
-
-                        {!isUser && msg.trace && msg.trace.length > 0 && (
-                          <div className="mt-2">
-                            <CallTrace steps={msg.trace} />
-                          </div>
-                        )}
-
-                        {msg.connectorNotice && (
-                          <div className="mt-2">
-                            <ConnectorNoticeCard
-                              view={msg.connectorNotice}
-                              busy={isChatLoading}
-                              onContinue={() => continueAfterConnect('chat', msg.id)}
-                            />
-                          </div>
-                        )}
-
-                        {msg.decisionGroup && (
-                          <div className="mt-3">
-                            <DecisionCardGroup decisionGroup={msg.decisionGroup} />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {isUser && (
-                      <div className="mt-1 shrink-0">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/70 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 text-slate-700 dark:text-slate-300 shadow-sm backdrop-blur-xl">
-                          <User className="h-4 w-4" />
-                        </div>
-                      </div>
-                    )}
-                  </motion.div>
-                );
-              })
-            )}
-
-            {/* AI Generation and Streaming Phase */}
-            {(isChatLoading || isGeneratingAgent) && (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="space-y-3 pt-2"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/20 border border-sky-400/40 animate-pulse">
-                      <ChatbotAvatar className="h-6 w-6" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex gap-1">
-                        <span className="h-1.5 w-1.5 rounded-full bg-sky-500 dark:bg-sky-400 animate-bounce [animation-delay:-0.3s]" />
-                        <span className="h-1.5 w-1.5 rounded-full bg-sky-500 dark:bg-sky-400 animate-bounce [animation-delay:-0.15s]" />
-                        <span className="h-1.5 w-1.5 rounded-full bg-sky-500 dark:bg-sky-400 animate-bounce" />
-                      </div>
-                      <span className="text-xs font-mono font-medium text-sky-600 dark:text-sky-400 uppercase tracking-wider">
-                        Architect is synthesizing...
-                      </span>
-                    </div>
+          {/* AI Generation and Streaming Phase */}
+          {(isChatLoading || isGeneratingAgent) && (
+            <div className="animate-msg-in flex items-start gap-3 sm:gap-3.5 pt-1">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/15 shadow-[0_0_16px_rgba(45,212,255,0.25)] animate-pulse">
+                <ChatbotAvatar className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-2.5">
+                <div className="flex items-center justify-between gap-3 pt-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-sky-600 dark:text-sky-300 tracking-wide">
+                      Architect is thinking…
+                    </span>
                   </div>
 
                   <button
                     type="button"
                     onClick={stopExecution}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/35 hover:border-rose-500/60 backdrop-blur-md shadow-sm transition-all active:scale-95 shrink-0"
+                    className="flex cursor-pointer items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/35 hover:border-rose-500/60 transition-colors active:scale-95 shrink-0"
                     title="Stop execution and free chat (Esc)"
                   >
-                    <Square className="h-3 w-3 fill-current" />
+                    <Square className="h-2.5 w-2.5 fill-current" />
                     <span>Stop</span>
                   </button>
                 </div>
 
-                <div className="rounded-2xl border border-white/85 dark:border-white/12 bg-white/75 dark:bg-slate-900/65 p-3.5 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_10px_30px_-10px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_10px_30px_-10px_rgba(0,0,0,0.5)]">
+                <div className="rounded-2xl border border-studio-border bg-[var(--glass-card-bg)] p-3.5 shadow-[inset_0_1px_0_var(--glass-highlight)]">
                   <StreamingAgentDisplay
                     isActive={isChatLoading || isGeneratingAgent}
                     onPhaseChange={setCurrentAgentPhase}
@@ -608,25 +606,43 @@ export const SimplifiedChat: React.FC = () => {
                     </div>
                   )}
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Floating Bottom Section: Follow-ups + Glassmorphic Input Bar */}
-      <div className="absolute bottom-0 left-0 right-0 z-20 bg-gradient-to-t from-[#dff3ff] via-[#dff3ff]/95 dark:from-[#070b17] dark:via-[#070b17]/90 to-transparent pb-3 pt-4 sm:pb-4 sm:pt-6 px-2.5 sm:px-4 md:px-8 pointer-events-none">
-        <div className="mx-auto max-w-3xl pointer-events-auto">
+      {/* Scroll-to-latest pill when scrolled up */}
+      <AnimatePresence>
+        {showScrollBottom && !isWelcome && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            onClick={() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })}
+            className="studio-popover absolute bottom-36 right-5 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]"
+            title="Scroll to latest message"
+            aria-label="Scroll to latest message"
+          >
+            <ArrowDown className="h-4 w-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* Docked Bottom Section: Follow-ups + Compact Gemini Halo Composer */}
+      <div className="relative z-20 shrink-0 bg-gradient-to-t from-[var(--studio-bg)] via-[var(--studio-bg)]/85 to-transparent pb-2 pt-1 px-2.5 sm:px-5">
+        <div className="mx-auto max-w-3xl">
           {/* Follow-up suggestions */}
           {!isWelcome && !isChatLoading && (
-            <div className="mb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-              <span className="text-[11px] font-mono uppercase font-semibold text-slate-600 dark:text-slate-400 shrink-0">Next:</span>
+            <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              <span className="text-[10.5px] font-mono uppercase font-semibold text-[var(--studio-text-muted)] shrink-0">Next:</span>
               {followUps(lastAssistant).map((f, i) => (
                 <button
                   key={i}
                   type="button"
                   onClick={f.run}
-                  className="flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-white/90 dark:border-white/15 bg-white/75 dark:bg-white/[0.07] px-2.5 text-[11px] font-medium text-slate-800 dark:text-slate-200 hover:bg-white dark:hover:bg-white/15 hover:text-slate-950 dark:hover:text-white transition-all shadow-sm backdrop-blur-md"
+                  className="studio-pill flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-medium text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]"
                 >
                   <f.icon className="h-3 w-3 text-sky-500 dark:text-sky-400" />
                   <span className="truncate">{f.label}</span>
@@ -637,7 +653,7 @@ export const SimplifiedChat: React.FC = () => {
 
           {/* Mention Suggestions Popup */}
           {mentionQuery !== undefined && (
-            <div className="mb-2">
+            <div className="mb-1.5">
               <MentionSuggestions
                 query={mentionQuery}
                 onSelect={(agent) => {
@@ -649,40 +665,39 @@ export const SimplifiedChat: React.FC = () => {
             </div>
           )}
 
-          {/* Gemini-Style Floating Glass Input Bar */}
+          {/* Compact Gemini-Style Halo Input Bar (no internal barrier lines) */}
           <form
             onSubmit={handleSubmit}
             onDrop={attach.onDrop}
             onDragOver={(e) => e.preventDefault()}
-            className="group relative rounded-3xl border border-white/85 dark:border-white/15 bg-white/75 dark:bg-slate-900/65 hover:border-white dark:hover:border-white/25 focus-within:border-sky-500/70 dark:focus-within:border-sky-400/60 focus-within:ring-4 focus-within:ring-sky-500/15 shadow-[0_12px_36px_-8px_rgba(15,23,42,0.15),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_12px_36px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl backdrop-saturate-150 transition-all"
+            className="group relative rounded-2xl border border-studio-border bg-[var(--glass-card-bg)] hover:border-[var(--studio-border-strong)] focus-within:border-sky-400/65 focus-within:shadow-[0_0_0_1px_rgba(45,212,255,0.28),0_12px_32px_-12px_rgba(45,212,255,0.2)] shadow-[inset_0_1px_0_var(--glass-highlight),0_10px_28px_-10px_rgba(0,0,0,0.4)] backdrop-blur-md transition-[border-color,box-shadow] duration-150"
           >
-            {/* Top Toolbar Inside Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/80 dark:border-white/[0.08] px-2.5 sm:px-3.5 py-1.5 text-xs">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* Single-row Toolbar Inside Bar (no divider line below) */}
+            <div className="flex flex-nowrap items-center justify-between gap-1.5 px-2.5 sm:px-3 pt-1.5 pb-0.5 text-[11.5px]">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                 <AgentTargetPicker />
-                <span className="h-3 w-px bg-slate-300 dark:bg-white/10" />
                 <SearchProviderPicker />
               </div>
 
               <button
                 type="button"
                 onClick={toggleAutopilot}
-                className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition-all ${
+                className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition-all ${
                   autopilot
-                    ? 'border border-sky-500/40 bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 shadow-[0_0_12px_-4px_rgba(14,165,233,0.65)]'
-                    : 'border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white dark:hover:bg-white/10'
+                    ? 'border border-sky-500/40 bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 shadow-[0_0_10px_-4px_rgba(14,165,233,0.6)]'
+                    : 'studio-pill text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
                 }`}
                 title="Autopilot automatically routes or constructs the needed agent"
               >
                 <Zap className={`h-2.5 w-2.5 ${autopilot ? 'fill-sky-500 text-sky-500 dark:fill-sky-400 dark:text-sky-400' : ''}`} />
-                <span>Autopilot</span>
+                <span className="hidden sm:inline">Autopilot</span>
                 <span>{autopilot ? 'On' : 'Off'}</span>
               </button>
             </div>
 
             {/* Attached file chips & errors */}
             {(attach.files.length > 0 || attach.error) && (
-              <div className="px-3.5 pt-2 space-y-1">
+              <div className="px-3 pt-1.5 space-y-1">
                 <AttachmentChips files={attach.files} onRemove={attach.remove} />
                 {attach.error && (
                   <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
@@ -693,11 +708,11 @@ export const SimplifiedChat: React.FC = () => {
             )}
 
             {/* Input Row */}
-            <div className="flex items-end gap-2 px-3 pb-2 pt-2">
+            <div className="flex items-end gap-1.5 px-2 pb-1.5 pt-0.5">
               <AttachButton
                 onFiles={attach.add}
                 disabled={isChatLoading}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 hover:text-slate-950 hover:bg-slate-900/10 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-600 hover:text-slate-950 hover:bg-slate-900/10 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
                 title="Attach images or documents (PDF, Word, Excel, PowerPoint, text, code, etc.)"
               >
                 <Paperclip className="h-4 w-4" />
@@ -717,35 +732,30 @@ export const SimplifiedChat: React.FC = () => {
                     ? 'Ask anything or describe an agent to build...'
                     : 'Message the Architect...'
                 }
-                className="flex-1 resize-none bg-transparent py-1.5 text-sm md:text-base text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none max-h-[180px] leading-relaxed"
+                className="flex-1 resize-none overflow-y-auto no-scrollbar bg-transparent py-1 text-[13.5px] text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none max-h-[120px] leading-snug"
               />
 
               {isChatLoading || isGeneratingAgent ? (
                 <button
                   type="button"
                   onClick={stopExecution}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-500 hover:bg-rose-600 active:scale-95 text-white shadow-md shadow-rose-500/35 transition-all group"
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-rose-500 hover:bg-rose-600 active:scale-95 text-white shadow-md shadow-rose-500/35 transition-all group"
                   title="Stop execution and free chat (Esc)"
                 >
-                  <Square className="h-4 w-4 fill-current group-hover:scale-90 transition-transform" />
+                  <Square className="h-3.5 w-3.5 fill-current group-hover:scale-90 transition-transform" />
                 </button>
               ) : (
                 <button
                   type="submit"
                   disabled={!inputVal.trim() && attach.files.length === 0}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-md shadow-sky-500/35 active:scale-95 transition-all disabled:opacity-30 disabled:shadow-none"
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gradient-to-br from-sky-400 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white shadow-[0_4px_12px_-3px_rgba(14,165,233,0.55),inset_0_1px_0_rgba(255,255,255,0.4)] active:scale-95 transition-all disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none"
                   title="Send message (Enter)"
                 >
-                  <Send className="h-4 w-4" />
+                  <Send className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
           </form>
-
-          {/* Subtext */}
-          <div className="mt-2 text-center text-[10px] text-slate-600 dark:text-slate-400">
-            <span>Tectonic Architect · Autopilot AI Engine · Real-time 3D Sync</span>
-          </div>
         </div>
       </div>
         </div>

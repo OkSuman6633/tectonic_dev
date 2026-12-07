@@ -177,8 +177,8 @@ export const AgentTargetPicker: React.FC = () => {
 
   return (
     <div ref={rootRef} className="relative">
-      <div className="flex items-center gap-1.5 min-w-0">
-        <span className="typo-metadata uppercase font-semibold tracking-wider text-slate-600 dark:text-slate-400 shrink-0">
+      <div className="flex items-center gap-1 min-w-0">
+        <span className="hidden sm:inline text-[10.5px] uppercase font-semibold tracking-wider text-slate-500 dark:text-slate-400 shrink-0">
           To
         </span>
         <button
@@ -187,18 +187,18 @@ export const AgentTargetPicker: React.FC = () => {
           disabled={isChatLoading}
           aria-haspopup="listbox"
           aria-expanded={open}
-          className="flex items-center gap-1.5 min-w-0 max-w-[240px] text-[12px] px-2.5 py-1 rounded-full border border-white/90 dark:border-white/15 bg-white/75 dark:bg-white/[0.07] hover:bg-white dark:hover:bg-white/[0.12] text-slate-900 dark:text-slate-100 shadow-sm backdrop-blur-md disabled:opacity-50 transition-all font-medium active:scale-[0.98]"
+          className="flex cursor-pointer items-center gap-1 min-w-0 max-w-[155px] sm:max-w-[200px] text-[11.5px] px-2 py-0.5 rounded-full border border-white/80 dark:border-white/15 bg-white/75 dark:bg-white/[0.07] hover:bg-white dark:hover:bg-white/[0.12] text-slate-900 dark:text-slate-100 shadow-sm backdrop-blur-md disabled:opacity-50 transition-all font-medium active:scale-[0.98]"
         >
           {current ? (
-            <AtSign className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+            <AtSign className="w-3 h-3 text-sky-600 dark:text-sky-400 shrink-0" />
           ) : (
-            <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <Sparkles className="w-3 h-3 text-indigo-600 dark:text-indigo-400 shrink-0" />
           )}
           <span className="font-mono truncate">{current ? current.id : 'agent_builder'}</span>
-          <span className="text-slate-500 dark:text-slate-400 text-[11px] font-normal shrink-0 hidden xs:inline">
-            {current ? KIND_LABEL[current.kind] : 'auto-routes'}
+          <span className="text-slate-500 dark:text-slate-400 text-[10px] font-normal shrink-0 hidden md:inline">
+            {current ? KIND_LABEL[current.kind] : 'auto'}
           </span>
-          <ChevronDown className={`w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
+          <ChevronDown className={`w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
         </button>
         {current && (
           <button

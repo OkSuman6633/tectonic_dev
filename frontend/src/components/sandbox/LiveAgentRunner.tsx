@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { AttachButton, AttachmentChips, useAttachments } from '../chat/Attachments';
 import {
   AlertTriangle,
+  BarChart3,
   Bot,
   Check,
   ChevronDown,
@@ -9,19 +10,24 @@ import {
   Code,
   Cpu,
   Key,
+  MessageSquare,
   Pencil,
   Play,
   Plug,
   Plus,
   RotateCw,
   Save,
+  Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Terminal,
   User,
   Wrench,
-  X
+  X,
+  Zap,
+  type LucideIcon,
 } from 'lucide-react';
 import { useAgentStudioStore } from '../../store/useAgentStudioStore';
 import { MarkdownContent } from '../chat/MarkdownContent';
@@ -148,80 +154,82 @@ export const LiveAgentRunner: React.FC = () => {
   const agentAppFullName = selectedAgent ? selectedAgent.appName : 'agent_builder';
 
   // Dynamic quick test buttons based on selected agent
-  const getQuickTests = () => {
+  const getQuickTests = (): { label: string; icon: LucideIcon; prompt: string }[] => {
     if (agentDisplayName.includes('attendance')) {
       return [
-        { label: '📊 Attendance Report emp101', prompt: 'Show attendance report for user emp101' },
-        { label: '🕒 Record Check-in emp101', prompt: 'Record attendance for user emp101 at 09:00 AM today' },
-        { label: '🛡️ Test PII Sanitization', prompt: 'Record attendance for emp101 with credit card 4111-2222-3333-4444' }
+        { label: 'Attendance Report emp101', icon: BarChart3, prompt: 'Show attendance report for user emp101' },
+        { label: 'Record Check-in emp101', icon: Clock, prompt: 'Record attendance for user emp101 at 09:00 AM today' },
+        { label: 'Test PII Sanitization', icon: ShieldCheck, prompt: 'Record attendance for emp101 with credit card 4111-2222-3333-4444' }
       ];
     }
     if (agentDisplayName.includes('flight')) {
       return [
-        { label: '🔍 Search Mumbai ➔ Delhi', prompt: 'Find flights from Mumbai to Delhi for 2 passengers' },
-        { label: '⚠️ Test Guardrail: 12 Passengers', prompt: 'Book 12 passengers on flight AI-802' },
-        { label: '🛡️ Confirm Booking Authorization', prompt: 'Confirm booking for flight AI-802' }
+        { label: 'Search Mumbai → Delhi', icon: Search, prompt: 'Find flights from Mumbai to Delhi for 2 passengers' },
+        { label: 'Test Guardrail: 12 Passengers', icon: AlertTriangle, prompt: 'Book 12 passengers on flight AI-802' },
+        { label: 'Confirm Booking Authorization', icon: ShieldCheck, prompt: 'Confirm booking for flight AI-802' }
       ];
     }
     return [
-      { label: '👋 Hello Agent', prompt: `Hello, what capabilities do you support?` },
-      { label: '⚡ Run Core Workflow', prompt: `Execute your primary tool or action.` },
-      { label: '🛡️ Safety Guardrail Check', prompt: `Show system status and verify security bounds.` }
+      { label: 'Hello Agent', icon: MessageSquare, prompt: `Hello, what capabilities do you support?` },
+      { label: 'Run Core Workflow', icon: Zap, prompt: `Execute your primary tool or action.` },
+      { label: 'Safety Guardrail Check', icon: ShieldCheck, prompt: `Show system status and verify security bounds.` }
     ];
   };
 
   return (
-    <div className="flex flex-col h-full bg-studio-surface/40 backdrop-blur-xl relative">
+    <div className="flex flex-col h-full bg-transparent relative">
       {/* Sandbox Header */}
-      <div className="p-2.5 sm:p-3 border-b border-studio-border bg-studio-card/80 flex flex-wrap items-center justify-between gap-2 z-20">
+      <div className="p-2.5 sm:p-3 border-b border-studio-border bg-[var(--studio-surface)]/80 backdrop-blur-xl flex flex-wrap items-center justify-between gap-2 z-20">
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
           
           {/* Agent Switcher Dropdown */}
-          <div className="relative">
+          <div className="relative min-w-0 max-w-full">
             <button
+              type="button"
               onClick={() => setAgentDropdownOpen(!agentDropdownOpen)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-studio-surface border border-white/10 hover:border-emerald-500/40 text-left transition-all"
+              className="studio-pill flex max-w-[220px] sm:max-w-[260px] cursor-pointer items-center gap-2 px-3 py-1.5 rounded-xl hover:border-emerald-500/40 text-left"
             >
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-semibold text-slate-100 font-mono">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="truncate text-xs font-semibold text-[var(--studio-text)] font-mono">
                     {agentDisplayName}
                   </span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  <ChevronDown className={`w-3.5 h-3.5 shrink-0 text-[var(--studio-text-muted)] transition-transform duration-150 ${agentDropdownOpen ? 'rotate-180' : ''}`} />
                 </div>
-                <span className="text-[10px] text-slate-500 font-mono block">
+                <span className="truncate text-[10px] text-[var(--studio-text-muted)] font-mono block">
                   {agentAppFullName}
                 </span>
               </div>
             </button>
 
             {agentDropdownOpen && (
-              <div className="absolute top-full left-0 mt-1 w-64 rounded-xl bg-studio-card border border-white/10 shadow-2xl p-1.5 space-y-1 z-50 animate-in fade-in zoom-in-95 duration-150">
-                <div className="px-2 py-1 text-[10px] font-mono uppercase text-slate-400 border-b border-white/5">
+              <div className="studio-popover absolute top-full left-0 mt-1.5 w-64 rounded-xl p-1.5 space-y-1 z-50">
+                <div className="px-2 py-1 text-[10px] font-mono uppercase text-[var(--studio-text-muted)] border-b border-studio-border">
                   Select Created Agent to Run ({createdAgents.length})
                 </div>
                 {createdAgents.length === 0 ? (
-                  <div className="p-2 text-xs text-slate-400">
+                  <div className="p-2 text-xs text-[var(--studio-text-muted)]">
                     No generated agents yet. Create one in the Architect Chat!
                   </div>
                 ) : (
                   createdAgents.map((ag) => (
                     <button
                       key={ag.name}
+                      type="button"
                       onClick={() => {
                         setSelectedAgent(ag);
                         setAgentDropdownOpen(false);
                       }}
-                      className={`w-full text-left p-2 rounded-lg text-xs font-mono transition-colors flex items-center justify-between ${
+                      className={`w-full cursor-pointer text-left p-2 rounded-lg text-xs font-mono transition-colors flex items-center justify-between ${
                         selectedAgent?.name === ag.name
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                          : 'hover:bg-white/5 text-slate-300'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : 'hover:bg-[var(--studio-hover)] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
                       }`}
                     >
                       <div>
                         <span className="font-semibold block">{ag.name}</span>
-                        <span className="text-[10px] text-slate-500">{ag.files.length} files</span>
+                        <span className="text-[10px] text-[var(--studio-text-muted)]">{ag.files.length} files</span>
                       </div>
                       {selectedAgent?.name === ag.name && (
                         <span className="w-2 h-2 rounded-full bg-emerald-400" />
@@ -236,21 +244,23 @@ export const LiveAgentRunner: React.FC = () => {
           {/* The model every workflow runs on: the Agent Builder's current one */}
           {selectedAgent && (
             <button
+              type="button"
               onClick={() => setShowModelSettings(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition-all shadow-sm"
+              className="flex max-w-full cursor-pointer items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition-all shadow-sm"
               title="Every workflow runs on the Agent Builder's current model. Click to change it (applies to the Builder and all agents)."
             >
-              <Cpu className="w-3.5 h-3.5 text-sky-400" />
-              <span>{workflowModel}</span>
-              <span className="text-[10px] text-sky-400/70">· Builder model</span>
+              <Cpu className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+              <span className="max-w-[160px] truncate">{workflowModel}</span>
+              <span className="hidden sm:inline shrink-0 text-[10px] opacity-75">· Builder model</span>
             </button>
           )}
 
           {/* Configure the selected agent's own .env (Gemini key + model) */}
           {selectedAgent && (
             <button
+              type="button"
               onClick={() => setShowAgentEnvModal(true)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono border transition-all shadow-sm ${
+              className={`flex cursor-pointer items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono border transition-all shadow-sm ${
                 selectedAgentEnv?.hasKey
                   ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                   : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 animate-pulse'
@@ -258,15 +268,17 @@ export const LiveAgentRunner: React.FC = () => {
               title={`Configure .env for ${selectedAgent.name}`}
             >
               <Key className="w-3.5 h-3.5 shrink-0" />
-              <span>{selectedAgentEnv?.hasKey ? '.env: Configured ✓' : '.env: Missing Key ⚠️'}</span>
+              <span>{selectedAgentEnv?.hasKey ? '.env: Configured' : '.env: Missing Key'}</span>
+              {selectedAgentEnv?.hasKey ? <Check className="w-3 h-3 shrink-0" /> : <AlertTriangle className="w-3 h-3 shrink-0" />}
             </button>
           )}
 
           {/* External data sources (Meta Ads, GA4, ...): connected once in the External Tools window */}
           {selectedAgent && (
             <button
+              type="button"
               onClick={() => revealWindow('connectors')}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono bg-pink-500/10 hover:bg-pink-500/20 text-pink-300 border border-pink-500/30 transition-all shadow-sm"
+              className="flex cursor-pointer items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono bg-pink-500/10 hover:bg-pink-500/20 text-pink-300 border border-pink-500/30 transition-all shadow-sm"
               title="Connect the client's Meta Ads / Google Analytics accounts (used by every workflow)"
             >
               <Plug className="w-3.5 h-3.5 text-pink-400" />
@@ -301,11 +313,12 @@ export const LiveAgentRunner: React.FC = () => {
           )}
 
           <button
+            type="button"
             onClick={() => setShowRawJson(!showRawJson)}
-            className={`text-xs px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-1.5 ${
+            className={`cursor-pointer text-xs px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-1.5 ${
               showRawJson
                 ? 'bg-sky-500/20 border-sky-400 text-sky-300'
-                : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
+                : 'studio-pill text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
             }`}
           >
             <Code className="w-3.5 h-3.5" />
@@ -313,8 +326,9 @@ export const LiveAgentRunner: React.FC = () => {
           </button>
 
           <button
+            type="button"
             onClick={() => startNewSandboxSession()}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-medium transition-colors"
+            className="flex cursor-pointer items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-medium transition-colors"
             title="Start fresh sandbox session for this agent"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -346,7 +360,7 @@ export const LiveAgentRunner: React.FC = () => {
               return (
                 <div key={msg.id} className="flex gap-3 justify-start">
                   <div className="w-8 h-8 shrink-0" />
-                  <div className="max-w-[85%] flex-1">
+                  <div className="max-w-[85%] min-w-0 flex-1">
                     <ConnectorNoticeCard view={msg.connectorNotice} busy={busy}
                       onContinue={() => continueAfterConnect('sandbox', msg.id)} />
                   </div>
@@ -356,7 +370,7 @@ export const LiveAgentRunner: React.FC = () => {
             if (msg.kind === 'notice') {
               return (
                 <div key={msg.id} className="flex justify-center">
-                  <div className="max-w-[90%] text-[11px] text-slate-300 bg-white/[0.04] border border-white/10 rounded-full px-3 py-1">
+                  <div className="max-w-[90%] break-words [overflow-wrap:anywhere] text-[11px] text-[var(--studio-text-secondary)] bg-[var(--pill-bg)] border border-studio-border rounded-full px-3 py-1">
                     <MarkdownContent content={msg.content} />
                   </div>
                 </div>
@@ -368,10 +382,10 @@ export const LiveAgentRunner: React.FC = () => {
                   <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-500 to-orange-600 flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
                     <Pencil className="w-4 h-4 text-white" />
                   </div>
-                  <div className="max-w-[85%] flex-1">
+                  <div className="max-w-[85%] min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="text-xs font-semibold text-slate-300">Agent Editor</span>
-                      <span className="text-[10px] text-slate-500">{msg.timestamp}</span>
+                      <span className="text-xs font-semibold text-[var(--studio-text-secondary)]">Agent Editor</span>
+                      <span className="text-[10px] text-[var(--studio-text-muted)]">{msg.timestamp}</span>
                     </div>
                     <EditResultCard
                       edit={msg.edit}
@@ -387,18 +401,20 @@ export const LiveAgentRunner: React.FC = () => {
             if (msg.kind === 'edit-request') {
               return (
                 <div key={msg.id} className="flex gap-3 justify-end">
-                  <div className="max-w-[85%] items-end">
-                    <div className="flex items-center justify-end gap-2 mb-1">
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">✏️ change request</span>
-                      <span className="text-xs font-semibold text-slate-300">You</span>
-                      <span className="text-[10px] text-slate-500">{msg.timestamp}</span>
+                  <div className="max-w-[85%] min-w-0 flex flex-col items-end">
+                    <div className="flex flex-wrap items-center justify-end gap-2 mb-1">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                        <Pencil className="w-2.5 h-2.5" /> change request
+                      </span>
+                      <span className="text-xs font-semibold text-[var(--studio-text)]">You</span>
+                      <span className="text-[10px] text-[var(--studio-text-muted)]">{msg.timestamp}</span>
                     </div>
-                    <div className="p-3.5 rounded-2xl rounded-tr-none text-xs leading-relaxed bg-amber-600/90 text-white">
+                    <div className="max-w-full overflow-hidden p-3.5 rounded-2xl rounded-tr-none text-xs leading-relaxed break-words [overflow-wrap:anywhere] bg-amber-600/90 text-white">
                       <MarkdownContent content={msg.content} isUser />
                     </div>
                   </div>
-                  <div className="w-8 h-8 rounded-xl bg-slate-800 border border-white/10 flex items-center justify-center shrink-0">
-                    <User className="w-4 h-4 text-slate-300" />
+                  <div className="w-8 h-8 rounded-xl bg-[var(--pill-bg)] border border-studio-border flex items-center justify-center shrink-0">
+                    <User className="w-4 h-4 text-[var(--studio-text-secondary)]" />
                   </div>
                 </div>
               );
@@ -414,12 +430,12 @@ export const LiveAgentRunner: React.FC = () => {
                   </div>
                 )}
 
-                <div className={`max-w-[85%] ${isUser ? 'items-end' : 'items-start'}`}>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs font-semibold text-slate-300">
+                <div className={`max-w-[85%] min-w-0 flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className="text-xs font-semibold text-[var(--studio-text-secondary)] truncate max-w-[200px]">
                       {isUser ? 'You' : agentDisplayName}
                     </span>
-                    <span className="text-[10px] text-slate-500">{msg.timestamp}</span>
+                    <span className="text-[10px] text-[var(--studio-text-muted)]">{msg.timestamp}</span>
                     {msg.rerun && (
                       <span className="flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20" title="Re-sent automatically to the updated agent">
                         <RotateCw className="w-2.5 h-2.5" /> re-run
@@ -456,18 +472,18 @@ export const LiveAgentRunner: React.FC = () => {
                       {msg.toolCalls.map((tc, idx) => (
                         <div
                           key={idx}
-                          className="p-2 rounded-lg bg-slate-900/80 border border-sky-500/20 text-[11px] font-mono text-slate-300 flex items-center justify-between"
+                          className="p-2 rounded-lg bg-[var(--glass-card-bg)] border border-sky-500/20 text-[11px] font-mono text-[var(--studio-text-secondary)] flex items-center justify-between gap-2 min-w-0"
                         >
-                          <div className="flex items-center gap-1.5">
-                            <Wrench className="w-3.5 h-3.5 text-sky-400" />
-                            <span className="text-sky-300 font-semibold">{tc.toolName}</span>
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <Wrench className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+                            <span className="truncate text-sky-300 font-semibold">{tc.toolName}</span>
                             {Object.keys(tc.params).length > 0 && (
-                              <span className="text-slate-500">
+                              <span className="truncate text-[var(--studio-text-muted)]">
                                 ({Object.keys(tc.params).join(', ')})
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                          <div className="flex shrink-0 items-center gap-1 text-[10px] text-[var(--studio-text-muted)]">
                             <Clock className="w-3 h-3 text-emerald-400" />
                             <span>{tc.durationMs}ms</span>
                           </div>
@@ -478,10 +494,10 @@ export const LiveAgentRunner: React.FC = () => {
 
                   {/* Message Content */}
                   <div
-                    className={`p-3.5 rounded-2xl text-xs leading-relaxed ${
+                    className={`max-w-full overflow-hidden p-4 rounded-2xl text-[14px] leading-relaxed break-words [overflow-wrap:anywhere] ${
                       isUser
-                        ? 'bg-sky-600 text-white rounded-tr-none'
-                        : 'bg-studio-card/90 border border-white/5 text-slate-200 rounded-tl-none'
+                        ? 'bg-gradient-to-tr from-sky-600 to-indigo-600 text-white rounded-tr-md shadow-lg shadow-sky-900/20'
+                        : 'bg-[var(--studio-card)] border border-studio-border text-[var(--studio-text)] rounded-tl-md'
                     }`}
                   >
                     <MarkdownContent content={msg.content} isUser={isUser} />
@@ -541,15 +557,16 @@ export const LiveAgentRunner: React.FC = () => {
       </div>
 
       {/* Suggested Quick Test Prompts */}
-      <div className="px-4 py-2 border-t border-white/5 bg-studio-surface/60 flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="px-4 py-2 border-t border-studio-border bg-[var(--studio-surface)]/75 flex items-center gap-2 overflow-x-auto no-scrollbar">
         {editing ? (
           <>
-            <span className="text-[10px] uppercase font-mono text-slate-500 shrink-0">Try a change:</span>
+            <span className="text-[10px] uppercase font-mono text-[var(--studio-text-muted)] shrink-0">Try a change:</span>
             {EDIT_SUGGESTIONS.map((suggestion) => (
               <button
                 key={suggestion}
+                type="button"
                 onClick={() => setInputVal(suggestion)}
-                className="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/20 whitespace-nowrap transition-colors"
+                className="cursor-pointer text-[11px] px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 whitespace-nowrap transition-colors"
               >
                 {suggestion}
               </button>
@@ -557,24 +574,29 @@ export const LiveAgentRunner: React.FC = () => {
           </>
         ) : (
           <>
-            <span className="text-[10px] uppercase font-mono text-slate-500 shrink-0">Test Cases:</span>
-            {getQuickTests().map((qt, idx) => (
-              <button
-                key={idx}
-                onClick={() => handleQuickTest(qt.prompt)}
-                disabled={busy}
-                className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/20 whitespace-nowrap transition-colors disabled:opacity-40"
-              >
-                {qt.label}
-              </button>
-            ))}
+            <span className="text-[10px] uppercase font-mono text-[var(--studio-text-muted)] shrink-0">Test Cases:</span>
+            {getQuickTests().map((qt, idx) => {
+              const QIcon = qt.icon;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handleQuickTest(qt.prompt)}
+                  disabled={busy}
+                  className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <QIcon className="w-3 h-3 shrink-0" />
+                  <span>{qt.label}</span>
+                </button>
+              );
+            })}
           </>
         )}
       </div>
 
       {/* Input Test Console */}
       <form onSubmit={handleSubmit} onDrop={editing ? undefined : attach.onDrop} onDragOver={(e) => e.preventDefault()}
-            className="p-3 border-t border-studio-border bg-studio-card/90">
+            className="p-3 border-t border-studio-border bg-[var(--studio-surface)]/90 backdrop-blur-xl">
         {!editing && (attach.files.length > 0 || attach.error) && (
           <div className="mb-2 space-y-1">
             <AttachmentChips files={attach.files} onRemove={attach.remove} />
@@ -589,11 +611,11 @@ export const LiveAgentRunner: React.FC = () => {
         )}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           {/* Run the agent, or describe a change to it (applied, verified, then re-run) */}
-          <div className="flex self-start sm:self-auto shrink-0 items-center rounded-xl bg-studio-surface/90 border border-white/10 p-0.5">
+          <div className="studio-pill flex self-start sm:self-auto shrink-0 items-center rounded-xl p-0.5">
             <button
               type="button"
               onClick={() => setMode('run')}
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${!editing ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`flex cursor-pointer items-center gap-1 rounded-[9px] px-2.5 py-1.5 text-[11px] font-medium transition-colors ${!editing ? 'bg-emerald-500/20 text-emerald-300 shadow-sm' : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'}`}
               title="Send test messages to the agent"
             >
               <Play className="w-3 h-3" /> Run
@@ -602,7 +624,7 @@ export const LiveAgentRunner: React.FC = () => {
               type="button"
               onClick={() => setMode('edit')}
               disabled={!selectedAgent}
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 ${editing ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`flex cursor-pointer items-center gap-1 rounded-[9px] px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${editing ? 'bg-amber-500/20 text-amber-300 shadow-sm' : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'}`}
               title={selectedAgent ? `Describe a change to ${selectedAgent.name}; it is applied, verified and re-run` : 'Select a generated agent to edit'}
             >
               <Pencil className="w-3 h-3" /> Edit agent
@@ -619,12 +641,12 @@ export const LiveAgentRunner: React.FC = () => {
               placeholder={editing
                 ? `Describe a change to ${agentDisplayName} (e.g. “reply in bullet points”)…`
                 : `Send query to ${agentDisplayName} in local sandbox...`}
-              className={`w-full text-xs bg-studio-surface/90 border rounded-xl ${editing ? 'pl-3.5' : 'pl-9'} pr-10 py-2.5 text-slate-100 placeholder-slate-500 focus:outline-none transition-colors font-sans ${editing ? 'border-amber-500/30 focus:border-amber-500/60' : 'border-white/10 focus:border-emerald-500/50'}`}
+              className={`w-full text-[14px] bg-[var(--input-bg)] border rounded-xl ${editing ? 'pl-4' : 'pl-10'} pr-12 py-3 text-[var(--studio-text)] placeholder-[var(--studio-text-muted)] focus:outline-none transition-colors font-sans ${editing ? 'border-amber-500/35 focus:border-amber-500/65' : 'border-[var(--input-border)] focus:border-sky-500/60'}`}
             />
             <button
               type="submit"
               disabled={(!inputVal.trim() && (editing || attach.files.length === 0)) || busy}
-              className={`absolute right-2 p-1.5 rounded-lg text-white disabled:opacity-30 transition-colors ${editing ? 'bg-amber-500 hover:bg-amber-400' : 'bg-emerald-500 hover:bg-emerald-400'}`}
+              className={`absolute right-2 cursor-pointer p-2 rounded-lg text-white disabled:cursor-not-allowed disabled:opacity-30 transition-colors ${editing ? 'bg-amber-500 hover:bg-amber-400' : 'bg-emerald-500 hover:bg-emerald-400'}`}
               title={editing ? 'Apply the change, then re-run the agent' : 'Run'}
             >
               {editing ? <Pencil className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
@@ -639,8 +661,8 @@ export const LiveAgentRunner: React.FC = () => {
 
       {/* Dedicated Modal for Configuring Particular Agent's .env */}
       {showAgentEnvModal && selectedAgent && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-2xl bg-studio-card border border-studio-border p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="studio-popover w-full max-w-md rounded-2xl p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center shadow-md">

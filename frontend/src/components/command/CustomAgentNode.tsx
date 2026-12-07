@@ -54,9 +54,9 @@ function CustomAgentNodeImpl({ data, selected }: NodeProps<AgentFlowNode>) {
       style={{
         width: NODE_WIDTH,
         height: NODE_HEIGHT,
-        boxShadow: `0 0 0 1px ${selected ? style.color : 'transparent'}, 0 8px 28px -10px ${style.glow}`,
+        boxShadow: `inset 0 1px 0 var(--glass-highlight), 0 0 0 1px ${selected ? style.color : 'transparent'}, 0 10px 30px -10px ${style.glow}`,
       }}
-      className="group relative rounded-xl border border-studio-border bg-studio-card/95 backdrop-blur-md px-3.5 py-3 font-sans select-none"
+      className="group relative rounded-xl border border-studio-border bg-[var(--glass-card-bg)] backdrop-blur-xl px-3.5 py-3 font-sans select-none transition-colors hover:border-sky-400/40"
     >
       <Handle type="target" position={Position.Top} className="!w-2 !h-2 !border-0 !bg-slate-500/60" />
 

@@ -298,9 +298,9 @@ export function AgentTelemetryPanel({ host = 'graph' }: { host?: SelectionOrigin
             </div>
             <div className="typo-metadata mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[var(--studio-text-muted)]">
               <span className={`font-medium ${STATE_STYLES[agent.state].text}`}>{STATE_STYLES[agent.state].label}{agent.stateDetail ? ` · ${agent.stateDetail}` : ''}</span>
-              {agent.model && <span className="font-mono">{agent.model}</span>}
+              {agent.model && <span className="max-w-full truncate font-mono">{agent.model}</span>}
               <span className="font-mono">{formatCount(agent.tokens.prompt)} in / {formatCount(agent.tokens.completion)} out</span>
-              {agent.parentId && <span className="font-mono">parent: {agent.parentId}</span>}
+              {agent.parentId && <span className="max-w-full truncate font-mono">parent: {agent.parentId}</span>}
             </div>
             {agent.description && <p className="typo-secondary mt-1.5 line-clamp-2 text-[var(--studio-text-secondary)]">{agent.description}</p>}
           </header>

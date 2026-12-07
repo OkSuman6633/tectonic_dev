@@ -83,18 +83,18 @@ export const ConversationHistoryPanel: React.FC<ConversationHistoryPanelProps> =
   return (
     <aside
       aria-label="Conversation history"
-      className={`flex h-full flex-col border-r border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-950/75 backdrop-blur-2xl backdrop-saturate-150 select-none ${
-        isOverlay ? 'w-72 shadow-2xl' : 'w-60 shrink-0'
+      className={`flex h-full flex-col border-r border-studio-border bg-[var(--studio-surface)] select-none ${
+        isOverlay ? 'w-72 shadow-2xl' : 'w-64 shrink-0'
       }`}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/75 dark:border-white/[0.08] px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-b border-studio-border px-3.5 py-3">
         <div className="flex items-center gap-2 min-w-0">
-          <History className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-800 dark:text-slate-200 truncate">
+          <History className="h-4 w-4 shrink-0 text-[var(--studio-text-muted)]" />
+          <span className="text-[12.5px] font-semibold uppercase tracking-wider text-[var(--studio-text-secondary)] truncate">
             History
           </span>
-          <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-slate-900/10 dark:bg-white/10 px-1.5 font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+          <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-[var(--pill-bg)] px-1.5 font-mono text-[11px] font-semibold text-[var(--studio-text-secondary)]">
             {conversations.length}
           </span>
         </div>

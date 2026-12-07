@@ -34,7 +34,7 @@ const Line = memo(function Line({ entry, onSelect }: { entry: LogEntry; onSelect
         {entry.traceId && <span className="hidden max-w-[150px] shrink-0 truncate font-mono text-violet-300 xl:inline" title={entry.traceId}>{entry.traceId}</span>}
       </button>
       {open && (
-        <div className="typo-code space-y-1 px-12 pb-2 text-[11px] text-[var(--studio-text-muted)]">
+        <div className="typo-code space-y-1 px-4 sm:pl-12 sm:pr-4 pb-2 text-[11px] text-[var(--studio-text-muted)] break-words [overflow-wrap:anywhere]">
           {entry.agentId && (
             <button type="button" onClick={() => onSelect(entry.agentId!)} className="text-sky-300 hover:underline">
               Agent: {entry.agentId}

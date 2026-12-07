@@ -17,7 +17,7 @@ import {
   Menu,
   X,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useAgentStudioStore, type StudioTab } from './store/useAgentStudioStore';
 import { useTelemetryStore } from './store/useTelemetryStore';
 import { Workspace } from './workspace/Workspace';
@@ -39,21 +39,24 @@ function PresetSwitcher({ idSuffix = 'desktop', compact = false }: { idSuffix?: 
   const preset = useWorkspaceStore((s) => s.preset);
   const { applyPreset, resetLayout } = useWorkspaceStore.getState();
   return (
-    <div className="flex h-7 shrink-0 items-center gap-1">
-      <div className="relative flex h-full items-center rounded-[9px] bg-white/[0.07] p-[2px] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.06)]">
+    <div className="flex h-8 shrink-0 items-center gap-1.5">
+      <div className="studio-pill relative flex h-full items-center rounded-[10px] p-[3px]">
         {(Object.keys(PRESETS) as PresetId[]).map((id) => (
           <button
             key={id}
             type="button"
             onClick={() => applyPreset(id)}
             title={PRESETS[id].description}
-            className={`relative z-10 flex h-full items-center whitespace-nowrap rounded-[7px] ${compact ? 'px-2.5 text-[11.5px]' : 'px-3 text-[12px]'} font-medium leading-none transition-colors ${preset === id ? 'text-[var(--studio-text)]' : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-secondary)]'
-              }`}
+            className={`relative z-10 flex h-full cursor-pointer items-center whitespace-nowrap rounded-[7px] ${compact ? 'px-2.5 text-[12px]' : 'px-3.5 text-[13px]'} font-medium leading-none transition-colors ${
+              preset === id
+                ? 'text-[var(--studio-text)]'
+                : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-secondary)]'
+            }`}
           >
             {preset === id && (
               <motion.span
                 layoutId={`preset-pill-${idSuffix}`}
-                className="absolute inset-0 -z-10 rounded-[7px] bg-white/[0.16] shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.2)]"
+                className="absolute inset-0 -z-10 rounded-[7px] bg-white shadow-sm dark:bg-white/[0.14]"
                 transition={{ type: 'spring', stiffness: 500, damping: 38 }}
               />
             )}
@@ -64,10 +67,11 @@ function PresetSwitcher({ idSuffix = 'desktop', compact = false }: { idSuffix?: 
       <button
         type="button"
         onClick={resetLayout}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--studio-text-muted)] transition-colors hover:bg-white/[0.08] hover:text-[var(--studio-text)]"
+        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)]"
         title="Reset this layout"
+        aria-label="Reset this layout"
       >
-        <RotateCcw className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+        <RotateCcw className="h-4 w-4" />
       </button>
     </div>
   );
@@ -206,83 +210,96 @@ export const App: React.FC = () => {
   return (
     <div className="flex min-h-[100dvh] h-[100dvh] w-full max-w-[100vw] flex-col overflow-hidden font-sans text-[var(--studio-text)] transition-colors duration-300">
       {/* Top Navbar */}
-      <header className="menu-bar relative z-30 flex h-11 shrink-0 items-center justify-between gap-2 px-2.5 sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3 lg:flex-initial">
+      <header className="menu-bar relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-3 px-3 sm:px-5">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3 lg:flex-initial">
           {/* Logo */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-gradient-to-br from-sky-300 via-sky-400 to-indigo-500 shadow-[0_2px_8px_-2px_rgba(45,212,255,0.6),inset_0_1px_0_rgba(255,255,255,0.4)]">
-              <Box className="h-3.5 w-3.5 text-white" strokeWidth={2.4} />
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-sky-300 via-sky-400 to-indigo-500 shadow-[0_2px_8px_-2px_rgba(45,212,255,0.6),inset_0_1px_0_rgba(255,255,255,0.4)]">
+              <Box className="h-4 w-4 text-white" strokeWidth={2.3} />
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="typo-panel-heading text-[var(--studio-text)]">Tectonic</span>
-              <span className="hidden text-[12px] font-normal text-[var(--studio-text-muted)] xl:inline">Agent Studio</span>
+              <span className="text-[15px] font-semibold tracking-tight text-[var(--studio-text)]">Tectonic</span>
+              <span className="hidden text-[12.5px] font-normal text-[var(--studio-text-muted)] xl:inline">Agent Studio</span>
             </div>
           </div>
 
           {/* Create Another Agent Button */}
           <button
+            type="button"
             onClick={handleStartNewAgent}
-            className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-sky-400 px-2.5 sm:px-3 text-[12px] font-medium leading-none text-[#05222E] shadow-[0_2px_10px_-3px_rgba(45,212,255,0.7)] transition-colors hover:bg-sky-300"
+            className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-sky-400 px-3 text-[13px] font-semibold leading-none text-[#05222E] shadow-sm transition-colors hover:bg-sky-300 active:scale-[0.98]"
             title="Start fresh session to create another agent"
           >
-            <Plus className="h-3.5 w-3.5 shrink-0" />
+            <Plus className="h-4 w-4 shrink-0" strokeWidth={2.2} />
             <span className="hidden sm:inline">New Chat</span>
           </button>
 
           {/* Created Agents Selector Dropdown */}
           <div ref={agentDropdownRef} className="relative min-w-0">
             <button
+              type="button"
               onClick={() => setAgentDropdownOpen(!agentDropdownOpen)}
-              className="flex h-7 max-w-[140px] sm:max-w-[220px] items-center gap-1.5 rounded-full bg-white/[0.08] px-2 sm:px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.08)] transition-colors hover:bg-white/[0.13] hover:text-[var(--studio-text)]"
+              className="studio-pill flex h-8 max-w-[160px] sm:max-w-[230px] cursor-pointer items-center gap-2 rounded-lg px-2.5 sm:px-3 text-[13px] font-medium leading-none text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]"
               title="Switch active agent in sandbox"
             >
-              <Layers className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
               <span className="min-w-0 truncate">
                 {selectedAgent ? selectedAgent.name : 'Agents'}
               </span>
-              <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-indigo-500/20 px-1.5 font-mono text-[11px] sm:text-[12px] leading-none text-indigo-300">
+              <span className="inline-flex h-[19px] shrink-0 items-center rounded-md bg-black/10 dark:bg-white/10 px-1.5 font-mono text-[11.5px] leading-none text-[var(--studio-text-secondary)]">
                 {createdAgents.length}
               </span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+              <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)] transition-transform duration-150 ${agentDropdownOpen ? 'rotate-180' : ''}`} />
             </button>
 
-            {agentDropdownOpen && (
-              <div className="fixed sm:absolute top-[48px] sm:top-full left-2 right-2 sm:left-0 sm:right-auto sm:mt-1 sm:w-64 rounded-xl bg-studio-card border border-white/10 shadow-2xl p-1.5 space-y-1 z-50 animate-in fade-in zoom-in-95 duration-150">
-                <div className="px-2 py-1 text-[12px] uppercase tracking-wider text-slate-400 border-b border-white/5 flex items-center justify-between">
-                  <span>Created Agents</span>
-                  <button
-                    onClick={() => refreshCreatedAgents()}
-                    className="text-[12px] font-medium normal-case text-sky-400 hover:underline"
-                  >
-                    Refresh
-                  </button>
-                </div>
-                {createdAgents.length === 0 ? (
-                  <div className="p-2 text-[12px] text-slate-400">
-                    No agents found in <code className="font-mono">generated_agents/</code>
+            <AnimatePresence>
+              {agentDropdownOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                  transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                  className="studio-popover fixed sm:absolute top-[48px] sm:top-full left-2 right-2 sm:left-0 sm:right-auto sm:mt-1.5 sm:w-64 rounded-xl p-1.5 space-y-1 z-50"
+                >
+                  <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--studio-text-muted)] border-b border-studio-border flex items-center justify-between">
+                    <span>Created Agents</span>
+                    <button
+                      type="button"
+                      onClick={() => refreshCreatedAgents()}
+                      className="cursor-pointer text-[11px] font-medium normal-case text-sky-400 hover:underline"
+                    >
+                      Refresh
+                    </button>
                   </div>
-                ) : (
-                  <div className="max-h-60 overflow-y-auto space-y-1">
-                    {createdAgents.map((ag) => (
-                      <button
-                        key={ag.name}
-                        onClick={() => {
-                          setSelectedAgent(ag);
-                          setAgentDropdownOpen(false);
-                        }}
-                        className={`w-full text-left p-2 rounded-lg transition-colors flex items-center justify-between gap-2 ${selectedAgent?.name === ag.name
-                          ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-                          : 'hover:bg-white/5 text-slate-300'
+                  {createdAgents.length === 0 ? (
+                    <div className="p-2.5 text-[12px] text-[var(--studio-text-muted)]">
+                      No agents found in <code className="font-mono">generated_agents/</code>
+                    </div>
+                  ) : (
+                    <div className="max-h-60 overflow-y-auto space-y-0.5">
+                      {createdAgents.map((ag) => (
+                        <button
+                          key={ag.name}
+                          type="button"
+                          onClick={() => {
+                            setSelectedAgent(ag);
+                            setAgentDropdownOpen(false);
+                          }}
+                          className={`w-full cursor-pointer text-left px-2.5 py-2 rounded-lg transition-colors flex items-center justify-between gap-2 ${
+                            selectedAgent?.name === ag.name
+                              ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                              : 'hover:bg-[var(--studio-hover)] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
                           }`}
-                      >
-                        <span className="typo-agent-name truncate">{ag.name}</span>
-                        <span className="font-mono text-[12px] text-slate-500 shrink-0">{ag.files.length} files</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+                        >
+                          <span className="typo-agent-name truncate">{ag.name}</span>
+                          <span className="font-mono text-[11px] text-[var(--studio-text-muted)] shrink-0">{ag.files.length} files</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -292,73 +309,84 @@ export const App: React.FC = () => {
         </div>
 
         {/* Right: Desktop controls + Mobile compact controls */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
+            type="button"
             onClick={() => setShowEnvModal(true)}
-            className="hidden h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)] xl:flex"
+            className="studio-pill hidden h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium leading-none text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)] xl:flex"
             title="The model the Builder runs on (click to change it or add an API key)"
           >
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-            <span className="truncate">Builder · {builderModelLabel}</span>
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <span className="truncate">{builderModelLabel}</span>
           </button>
 
           {/* Current plan + change plan */}
           <button
+            type="button"
             onClick={() => setShowPlanModal(true)}
-            className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-white/[0.06] px-2 sm:px-3 text-[11.5px] sm:text-[12px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+            className="studio-pill flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-[12.5px] sm:text-[13px] font-medium text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]"
             title="View or change your plan"
           >
-            <Gem className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
-            <span className="max-w-[70px] sm:max-w-none truncate">{planName ?? 'Plan'}</span>
+            <Gem className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+            <span className="max-w-[80px] sm:max-w-none truncate">{planName ?? 'Plan'}</span>
           </button>
 
           {/* Desktop utility icons */}
-          <div className="hidden lg:flex items-center gap-2">
+          <div className="hidden lg:flex items-center gap-1.5">
             {/* Developer API Keys & Docs Portal */}
             <button
+              type="button"
               onClick={() => setShowApiKeysModal(true)}
-              className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+              className="studio-pill flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium leading-none text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]"
               title="Manage API Keys & access Tectonic /v1 Developer API"
             >
-              <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
               <span>API Keys</span>
             </button>
 
             <button
+              type="button"
               onClick={() => refreshAllViews()}
               disabled={isRefreshing}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)] disabled:opacity-60"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)] disabled:opacity-60"
               title="Refresh all views: sandbox, Command Center, Blueprint, code, platform windows and history (keeps your conversations)"
+              aria-label="Refresh all views"
             >
               <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
             </button>
 
             <button
+              type="button"
               onClick={toggleTheme}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)]"
               title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             >
               {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
             <button
+              type="button"
               onClick={() => setShowEnvModal(true)}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)]"
               title="System & Google Gemini Environment Settings"
+              aria-label="Environment settings"
             >
               <Settings className="h-4 w-4" />
             </button>
 
             {signedIn && (
-              <div className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-white/[0.06] pl-2.5 pr-1 text-[12px] leading-none text-[var(--studio-text-secondary)]">
-                <UserCircle2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <div className="studio-pill flex h-8 shrink-0 items-center gap-1.5 rounded-lg pl-2.5 pr-1 text-[13px] leading-none text-[var(--studio-text-secondary)]">
+                <UserCircle2 className="h-4 w-4 shrink-0 text-[var(--studio-text-muted)]" />
                 <span className="max-w-[110px] truncate font-medium" title={signedIn.admin ? 'Admin' : undefined}>
                   {signedIn.username}
                 </span>
                 <button
+                  type="button"
                   onClick={signOut}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)]"
                   title="Sign out"
+                  aria-label="Sign out"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                 </button>
@@ -369,8 +397,9 @@ export const App: React.FC = () => {
           {/* Mobile / tablet quick controls */}
           <div ref={mobileMenuRef} className="relative flex lg:hidden items-center gap-1">
             <button
+              type="button"
               onClick={toggleTheme}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+              className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--pill-hover)] hover:text-[var(--studio-text)]"
               title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
               aria-label="Toggle theme"
             >
@@ -379,68 +408,76 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.14] hover:text-[var(--studio-text)]"
+              className="studio-pill flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]"
               aria-label="Workspace actions menu"
               aria-expanded={mobileMenuOpen}
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
 
-            {mobileMenuOpen && (
-              <div className="fixed right-2 top-[48px] z-50 w-[min(290px,calc(100vw-16px))] rounded-2xl border border-studio-border bg-[var(--popover-bg)] p-2 shadow-2xl backdrop-blur-2xl space-y-1">
-                {signedIn && (
-                  <div className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.05] px-3 py-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <UserCircle2 className="h-4 w-4 shrink-0 text-sky-400" />
-                      <span className="truncate text-xs font-semibold text-[var(--studio-text)]">{signedIn.username}</span>
+            <AnimatePresence>
+              {mobileMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                  transition={{ duration: 0.14 }}
+                  className="studio-popover fixed right-2 top-[48px] z-50 w-[min(290px,calc(100vw-16px))] rounded-2xl p-2 space-y-1"
+                >
+                  {signedIn && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--pill-bg)] px-3 py-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <UserCircle2 className="h-4 w-4 shrink-0 text-sky-400" />
+                        <span className="truncate text-xs font-semibold text-[var(--studio-text)]">{signedIn.username}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setMobileMenuOpen(false); signOut(); }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/25"
+                      >
+                        <LogOut className="h-3 w-3" /> Sign out
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => { setMobileMenuOpen(false); signOut(); }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/25"
-                    >
-                      <LogOut className="h-3 w-3" /> Sign out
-                    </button>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => { setMobileMenuOpen(false); setShowEnvModal(true); }}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-white/[0.07]"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                    <span className="truncate">Builder · {builderModelLabel}</span>
-                  </span>
-                  <Settings className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setMobileMenuOpen(false); setShowPlanModal(true); }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-white/[0.07]"
-                >
-                  <Gem className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
-                  <span>Plan &amp; Usage ({planName ?? 'Plan'})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setMobileMenuOpen(false); setShowApiKeysModal(true); }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-white/[0.07]"
-                >
-                  <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                  <span>API Keys &amp; /v1 Docs</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isRefreshing}
-                  onClick={() => { setMobileMenuOpen(false); refreshAllViews(); }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-white/[0.07] disabled:opacity-60"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} />
-                  <span>Refresh all views</span>
-                </button>
-              </div>
-            )}
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { setMobileMenuOpen(false); setShowEnvModal(true); }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-[var(--studio-hover)]"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span className="truncate">Builder · {builderModelLabel}</span>
+                    </span>
+                    <Settings className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setMobileMenuOpen(false); setShowPlanModal(true); }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-[var(--studio-hover)]"
+                  >
+                    <Gem className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+                    <span>Plan &amp; Usage ({planName ?? 'Plan'})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setMobileMenuOpen(false); setShowApiKeysModal(true); }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-[var(--studio-hover)]"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                    <span>API Keys &amp; /v1 Docs</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRefreshing}
+                    onClick={() => { setMobileMenuOpen(false); refreshAllViews(); }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--studio-text)] hover:bg-[var(--studio-hover)] disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} />
+                    <span>Refresh all views</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </header>
@@ -467,23 +504,37 @@ export const App: React.FC = () => {
       {showApiKeysModal && <ApiKeysModal onClose={() => setShowApiKeysModal(false)} />}
 
       {/* Change plan + live plan usage */}
-      {showPlanModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="max-h-[92dvh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-studio-border bg-studio-card p-3.5 sm:p-6 shadow-2xl">
-            <PlanPicker
-              embedded
-              expired={planExpired}
-              onClose={() => {
-                if (!planExpired) setShowPlanModal(false);
-              }}
-              onSelected={handlePlanSelected}
-            />
-            <div className="mt-6 border-t border-white/10 pt-5">
-              <PlanReportPanel />
-            </div>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {showPlanModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-4 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              className="studio-popover max-h-[92dvh] w-full max-w-5xl overflow-y-auto rounded-2xl p-3.5 sm:p-6"
+            >
+              <PlanPicker
+                embedded
+                expired={planExpired}
+                onClose={() => {
+                  if (!planExpired) setShowPlanModal(false);
+                }}
+                onSelected={handlePlanSelected}
+              />
+              <div className="mt-6 border-t border-studio-border pt-5">
+                <PlanReportPanel />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

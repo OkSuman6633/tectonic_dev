@@ -29,28 +29,28 @@ export function WindowFrame({ id, title, icon: Icon, accent, status, children }:
 
   return (
     <motion.section
-      initial={{ opacity: 0, scale: 0.96, y: 6 }}
+      initial={{ opacity: 0, scale: 0.985, y: 4 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.8 }}
+      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
       onPointerDownCapture={() => focus(id)}
       aria-label={title}
-      className={`studio-window flex h-full flex-col overflow-hidden ${focused ? 'is-focused' : ''} ${flash ? 'attention' : ''}`}
+      className={`studio-window relative flex h-full flex-col overflow-hidden ${focused ? 'is-focused' : ''} ${flash ? 'attention' : ''}`}
     >
       <header
-        className="window-drag studio-window-header relative flex h-9 shrink-0 cursor-default items-center gap-2 border-b px-2.5 sm:px-3 select-none"
+        className={`window-drag studio-window-header relative flex h-10 shrink-0 items-center gap-2.5 border-b px-3 sm:px-3.5 select-none ${maximized ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'}`}
         onDoubleClick={() => toggleMaximize(id)}
       >
         {/* macOS traffic lights: close (to dock, no dot) · minimize (to dock) · zoom (desktop) */}
         <div className="window-controls traffic z-10 shrink-0">
-          <button type="button" className="tl-close" onClick={() => close(id)} title="Close" aria-label={`Close ${title}`}>
+          <button type="button" className="tl-close cursor-pointer" onClick={() => close(id)} title="Close" aria-label={`Close ${title}`}>
             <X />
           </button>
-          <button type="button" className="tl-min" onClick={() => minimize(id)} title="Minimize" aria-label={`Minimize ${title}`}>
+          <button type="button" className="tl-min cursor-pointer" onClick={() => minimize(id)} title="Minimize" aria-label={`Minimize ${title}`}>
             <Minus />
           </button>
           <button
             type="button"
-            className="tl-zoom hidden md:flex"
+            className="tl-zoom hidden md:flex cursor-pointer"
             onClick={() => toggleMaximize(id)}
             title={maximized ? 'Exit full size (Esc)' : 'Zoom'}
             aria-label={maximized ? `Restore ${title}` : `Maximize ${title}`}
@@ -59,15 +59,19 @@ export function WindowFrame({ id, title, icon: Icon, accent, status, children }:
           </button>
         </div>
 
-        {/* Inline title on mobile so it never overlaps controls/status; centered native title on sm+. */}
-        <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial sm:absolute sm:left-1/2 sm:max-w-[46%] sm:-translate-x-1/2 sm:justify-center">
+        {/* Non-overlapping 3-slot header: traffic lights · centered title (truncates cleanly) · right status */}
+        <div className="pointer-events-none flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1">
           <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: accent }} />
-          <h2 className="typo-panel-heading truncate text-[var(--studio-text)]">{title}</h2>
+          <h2 className="typo-panel-heading min-w-0 truncate text-[var(--studio-text)]">{title}</h2>
         </div>
 
-        {status && <div className="z-10 ml-auto flex max-w-[42%] sm:max-w-none shrink-0 sm:min-w-0 items-center gap-1.5 sm:gap-2 overflow-hidden">{status}</div>}
+        {status && (
+          <div className="z-10 flex max-w-[42%] min-w-0 shrink-0 items-center justify-end gap-1.5 overflow-hidden sm:gap-2">
+            {status}
+          </div>
+        )}
       </header>
-      <div className="window-body relative min-h-0 flex-1">{children}</div>
+      <div className="window-body relative flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     </motion.section>
   );
 }

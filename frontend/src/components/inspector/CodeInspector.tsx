@@ -89,40 +89,43 @@ export const CodeInspector: React.FC = () => {
   const agentDisplayName = selectedAgent ? selectedAgent.name : 'No Agent Selected';
 
   return (
-    <div className="flex flex-col h-full bg-studio-surface/50 backdrop-blur-xl">
+    <div className="flex flex-col h-full bg-transparent">
       {/* Top File Tab Selector & Agent Picker */}
-      <div className="studio-toolbar z-20 bg-slate-100/90 dark:bg-white/[0.03] border-b border-slate-200 dark:border-white/10">
+      <div className="studio-toolbar z-20 bg-[var(--studio-surface)]/80 backdrop-blur-xl">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto no-scrollbar">
           {/* Agent Selector */}
           <div className="relative shrink-0">
             <button
+              type="button"
               onClick={() => setAgentDropdownOpen(!agentDropdownOpen)}
-              className="flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-white/5 px-2.5 text-[12px] font-semibold leading-none text-indigo-600 dark:text-indigo-300 transition-all hover:border-indigo-500/40 shadow-sm dark:shadow-none"
+              className="studio-pill flex h-7 max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold leading-none text-indigo-400 hover:border-indigo-500/40"
             >
-              <Cpu className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
               <span className="truncate">{agentDisplayName}</span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)] transition-transform duration-150 ${agentDropdownOpen ? 'rotate-180' : ''}`} />
             </button>
 
             {agentDropdownOpen && (
-              <div className="absolute top-full left-0 mt-1 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl p-1.5 space-y-1 z-50 animate-in fade-in zoom-in-95 duration-150">
-                <div className="px-2 py-1 text-[12px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-white/5">
+              <div className="studio-popover absolute top-full left-0 mt-1.5 w-56 rounded-xl p-1.5 space-y-1 z-50">
+                <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--studio-text-muted)] border-b border-studio-border">
                   Select Agent to Inspect
                 </div>
                 {createdAgents.map((ag) => (
                   <button
                     key={ag.name}
+                    type="button"
                     onClick={() => {
                       setSelectedAgent(ag);
                       setAgentDropdownOpen(false);
                     }}
-                    className={`w-full text-left p-2 rounded-lg transition-colors flex items-center justify-between ${selectedAgent?.name === ag.name
-                        ? 'bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30'
-                        : 'hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300'
-                      }`}
+                    className={`w-full cursor-pointer text-left p-2 rounded-lg transition-colors flex items-center justify-between ${
+                      selectedAgent?.name === ag.name
+                        ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                        : 'hover:bg-[var(--studio-hover)] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
+                    }`}
                   >
                     <span className="typo-agent-name truncate">{ag.name}</span>
-                    <span className="font-mono text-[12px] text-slate-400 dark:text-slate-500 shrink-0">{ag.files.length} files</span>
+                    <span className="font-mono text-[11px] text-[var(--studio-text-muted)] shrink-0">{ag.files.length} files</span>
                   </button>
                 ))}
               </div>

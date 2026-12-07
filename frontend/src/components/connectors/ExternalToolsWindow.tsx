@@ -47,16 +47,16 @@ function ConnectorCard({ spec }: { spec: ConnectorSpec }) {
 
   return (
     <section className="rounded-xl border border-studio-border bg-studio-card p-3">
-      <header className="flex items-start gap-2.5">
-        <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${connected ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-[var(--studio-text-muted)]'}`}>
+      <header className="flex flex-wrap items-start gap-2.5">
+        <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${connected ? 'bg-emerald-500/15 text-emerald-300' : 'bg-[var(--pill-bg)] text-[var(--studio-text-muted)]'}`}>
           <Plug className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[13px] font-semibold text-[var(--studio-text)]">{spec.label}</h3>
             {!mine.length && <Chip>Not connected</Chip>}
           </div>
-          <p className="text-[11.5px] leading-snug text-[var(--studio-text-secondary)]">{spec.description}</p>
+          <p className="text-[11.5px] leading-snug text-[var(--studio-text-secondary)] break-words">{spec.description}</p>
         </div>
         {form === null && (
           <Button variant={hasDefault ? 'default' : 'primary'} onClick={() => { setForm('default'); setError(null); }}>
@@ -90,11 +90,11 @@ function ConnectorCard({ spec }: { spec: ConnectorSpec }) {
       {form !== null && (
         <div className="mt-3 border-t border-studio-border pt-3">
           {form === '' ? (
-            <div className="flex items-end gap-2">
-              <label className="flex-1 text-[11px] text-[var(--studio-text-secondary)]">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-[160px] flex-1 text-[11px] text-[var(--studio-text-secondary)]">
                 Name this account (agents use it as <span className="font-mono">connection</span>)
                 <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="client_b"
-                  className="mt-1 w-full rounded-lg border border-white/10 bg-studio-surface px-2.5 py-1.5 font-mono text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none" />
+                  className="mt-1 w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--studio-text)] focus:border-sky-500 focus:outline-none" />
               </label>
               <Button variant="primary" disabled={!LABEL_RE.test(label) || label === 'default'} onClick={() => setForm(label)}>Next</Button>
               <Button onClick={() => setForm(null)}>Cancel</Button>

@@ -23,8 +23,8 @@ function BudgetRow({ t, onSaved }: { t: TeamReport; onSaved: () => void }) {
   const util = b ? Math.min(1, b.utilisation) : 0;
   const status = !b ? null : b.blocked ? { s: 'bad' as const, l: 'Blocked' } : b.alert ? { s: 'warn' as const, l: 'Over alert threshold' } : { s: 'good' as const, l: 'Within budget' };
   return (
-    <div className="rounded-lg border border-studio-border bg-black/15 px-3 py-2.5">
-      <div className="flex items-center justify-between gap-2">
+    <div className="rounded-lg border border-studio-border bg-[var(--pill-bg)] px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="typo-agent-name truncate text-[var(--studio-text)]">{t.team}</span>
           {b && <Chip tone={b.enforcement === 'block' ? 'bad' : 'neutral'}>{b.enforcement}</Chip>}
@@ -116,7 +116,7 @@ function RateCard({ onChange }: { onChange: () => void }) {
               </tr>
             ) : (
               <tr key={r.model} className="border-t border-white/[0.05]">
-                <td className="truncate py-1.5 pr-2 font-mono text-[var(--studio-text)]">{r.model}</td>
+                <td className="max-w-[160px] truncate py-1.5 pr-2 font-mono text-[var(--studio-text)]" title={r.model}>{r.model}</td>
                 <td className="px-2 py-1.5 text-right font-mono tabular-nums text-[var(--studio-text-secondary)]">${r.input.toFixed(2)}</td>
                 <td className="px-2 py-1.5 text-right font-mono tabular-nums text-[var(--studio-text-secondary)]">${r.output.toFixed(2)}</td>
                 <td className="px-2 py-1.5" title={r.note}>{r.estimate ? <Chip tone="warn">estimate</Chip> : <Chip tone="good">confirmed</Chip>}</td>
@@ -198,7 +198,7 @@ export function FinOpsWindow() {
           </div>
           <ErrorNote error={error} />
         </Card>
-        <div className="flex items-center justify-between gap-2 pt-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--studio-text-muted)]">Cost breakdown</span>
           <Select value={team} onChange={(e) => setTeam(e.target.value)} className="w-auto min-w-[140px]">
             <option value="">all teams</option>

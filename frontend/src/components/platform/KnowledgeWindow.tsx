@@ -48,7 +48,7 @@ function Trace({ result }: { result: AskResult }) {
             {/* Label / bar / value columns wrap gracefully on compact mobile cards */}
             <div className="mt-2 flex flex-wrap sm:flex-nowrap items-center gap-2">
               <span className="sm:w-[84px] shrink-0 text-[10.5px] leading-none text-[var(--studio-text-muted)]">groundedness</span>
-              <div className="relative h-[6px] min-w-[80px] flex-1 rounded-full bg-white/[0.06]">
+              <div className="relative h-[6px] min-w-[80px] flex-1 rounded-full bg-[var(--pill-bg)]">
                 <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${h.groundedness * 100}%`, background: 'var(--chart-a)' }} />
                 <div className="absolute -top-1 h-[14px] w-px bg-[var(--studio-text-secondary)]" style={{ left: `${result.threshold * 100}%` }} title={`threshold ${result.threshold}`} />
               </div>
@@ -98,14 +98,14 @@ function AskTab({ namespaces }: { namespaces: string[] }) {
               {result.citations.length === 0 ? <Empty>No passages retrieved.</Empty> : (
                 <ol className="space-y-2">
                   {result.citations.map((c) => (
-                    <li key={c.n} className="rounded-lg border border-studio-border bg-black/15 p-2">
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <span className="rounded bg-sky-400/15 px-1 font-mono text-sky-300">{c.n}</span>
-                        <span className="truncate font-medium text-[var(--studio-text)]">{c.source}</span>
-                        <span className="truncate text-[var(--studio-text-muted)]">{c.location}</span>
+                    <li key={c.n} className="rounded-lg border border-studio-border bg-[var(--pill-bg)] p-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
+                        <span className="rounded bg-sky-400/15 px-1 font-mono text-sky-300 shrink-0">{c.n}</span>
+                        <span className="min-w-0 truncate font-medium text-[var(--studio-text)]">{c.source}</span>
+                        <span className="min-w-0 truncate text-[var(--studio-text-muted)]">{c.location}</span>
                         <span className="ml-auto shrink-0 font-mono text-[10.5px] text-[var(--studio-text-muted)]">{BACKEND_META[c.backend]?.label ?? c.backend} · {c.score.toFixed(3)}</span>
                       </div>
-                      <p className="mt-1 line-clamp-3 text-[11.5px] text-[var(--studio-text-secondary)]">{c.excerpt}</p>
+                      <p className="mt-1 line-clamp-3 break-words text-[11.5px] text-[var(--studio-text-secondary)]">{c.excerpt}</p>
                     </li>
                   ))}
                 </ol>
@@ -136,11 +136,11 @@ function CorpusTab({ stats, refreshStats }: { stats: Stats | null; refreshStats:
               setMigration(`Re-embedded ${r.points_migrated} points into ${r.target_collection}`);
               refreshStats();
             })}><GitBranch className="h-3.5 w-3.5" />Re-embed</Button>}>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11.5px] md:grid-cols-4">
-            <div><div className="text-[var(--studio-text-muted)]">backend</div><div className="truncate font-mono text-[var(--studio-text)]" title={stats.backend}>{stats.backend.split(' ')[0]}</div></div>
-            <div><div className="text-[var(--studio-text-muted)]">embedding model</div><div className="font-mono text-[var(--studio-text)]">{stats.embedding_model}</div></div>
-            <div><div className="text-[var(--studio-text-muted)]">mode</div><StatusPill status={stats.embedding_mode === 'gemini' ? 'good' : 'warn'} label={stats.embedding_mode === 'gemini' ? 'Gemini' : 'offline fallback'} /></div>
-            <div><div className="text-[var(--studio-text-muted)]">points</div><div className="font-mono text-[var(--studio-text)]">{stats.total_points}</div></div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11.5px] md:grid-cols-4">
+            <div className="min-w-0"><div className="text-[var(--studio-text-muted)]">backend</div><div className="truncate font-mono text-[var(--studio-text)]" title={stats.backend}>{stats.backend.split(' ')[0]}</div></div>
+            <div className="min-w-0"><div className="text-[var(--studio-text-muted)]">embedding model</div><div className="truncate font-mono text-[var(--studio-text)]" title={stats.embedding_model}>{stats.embedding_model}</div></div>
+            <div className="min-w-0"><div className="text-[var(--studio-text-muted)]">mode</div><StatusPill status={stats.embedding_mode === 'gemini' ? 'good' : 'warn'} label={stats.embedding_mode === 'gemini' ? 'Gemini' : 'offline fallback'} /></div>
+            <div className="min-w-0"><div className="text-[var(--studio-text-muted)]">points</div><div className="truncate font-mono text-[var(--studio-text)]">{stats.total_points}</div></div>
           </div>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {Object.entries(stats.namespaces).map(([n, c]) => <Chip key={n} tone={n === 'shared' ? 'violet' : 'cyan'}>{n} · {c}</Chip>)}

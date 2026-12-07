@@ -72,10 +72,10 @@ export const ReviewCard: React.FC<{ review: DesignReview }> = ({ review }) => {
                   const S = SEVERITY[issue.severity];
                   return (
                     <div key={i} className={`rounded-lg border p-2 ${S.cls}`}>
-                      <div className="flex items-center gap-1.5 font-medium">
+                      <div className="flex flex-wrap items-center gap-1.5 font-medium">
                         <S.icon className="w-3 h-3 shrink-0" />
-                        <span>{issue.problem}</span>
-                        {issue.area && <span className="ml-auto font-mono text-[12px] opacity-70 shrink-0">{issue.area}</span>}
+                        <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{issue.problem}</span>
+                        {issue.area && <span className="ml-auto max-w-full truncate font-mono text-[12px] opacity-70">{issue.area}</span>}
                       </div>
                       {issue.fix && <div className="mt-1 text-slate-700 dark:text-slate-300"><span className="text-slate-500">Fix: </span>{issue.fix}</div>}
                     </div>

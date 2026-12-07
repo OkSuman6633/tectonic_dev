@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import {
-  User,
   Send,
   ChevronDown,
   ChevronUp,
@@ -125,31 +124,31 @@ const CopyButton: React.FC<{ text: string }> = ({ text }) => {
 };
 
 export const ArchitectChat: React.FC = () => {
+  const chatMessages = useAgentStudioStore((s) => s.chatMessages);
+  const isChatLoading = useAgentStudioStore((s) => s.isChatLoading);
+  const spec = useAgentStudioStore((s) => s.spec);
+  const hudCollapsed = useAgentStudioStore((s) => s.hudCollapsed);
+  const builderSessionId = useAgentStudioStore((s) => s.builderSessionId);
+  const isGeneratingAgent = useAgentStudioStore((s) => s.isGeneratingAgent);
+  const pendingFiles = useAgentStudioStore((s) => s.pendingFiles);
+  const builderJourney = useAgentStudioStore((s) => s.builderJourney);
+  const agentDirectory = useAgentStudioStore((s) => s.agentDirectory);
+  const chatTarget = useAgentStudioStore((s) => s.chatTarget);
+  const isRefreshing = useAgentStudioStore((s) => s.isRefreshing);
+  const conversations = useAgentStudioStore((s) => s.conversations);
   const {
-    chatMessages,
     sendArchitectMessage,
     stopExecution,
-    isChatLoading,
-    spec,
-    hudCollapsed,
     setHudCollapsed,
     startNewBuilderSession,
-    builderSessionId,
-    isGeneratingAgent,
-    pendingFiles,
     setCurrentAgentPhase,
-    builderJourney,
-    agentDirectory,
     refreshDirectory,
-    chatTarget,
     setChatTarget,
-    isRefreshing,
     refreshCreatedAgents,
     setSelectedAgent,
     setActiveTab,
     continueAfterConnect,
-    conversations,
-  } = useAgentStudioStore();
+  } = useAgentStudioStore.getState();
 
   const [inputVal, setInputVal] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -248,22 +247,31 @@ export const ArchitectChat: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] border-r border-slate-900/10 dark:border-white/10 relative overflow-hidden">
-      {/* Ambient iOS-style refractive glow layer */}
+      {/* Ambient iOS-style refractive glow layer + dot-matrix grid (twinkles like stars while processing) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl"
+        className={`studio-dot-grid pointer-events-none absolute inset-0 z-0 ${
+          isChatLoading || isGeneratingAgent ? 'is-processing' : ''
+        }`}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl"
+        className="pointer-events-none absolute -top-24 -left-20 z-0 h-72 w-72 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.16) 0%, transparent 70%)' }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl"
+        className="pointer-events-none absolute top-1/3 -right-24 h-80 w-80 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.16) 0%, transparent 70%)' }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 left-1/4 h-72 w-72 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(34, 211, 238, 0.12) 0%, transparent 70%)' }}
       />
 
       {/* Pinned Collapsible HUD Requirement Card */}
-      <div className="relative z-10 shrink-0 border-b border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-900/55 px-3 py-2.5 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_8px_28px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_28px_-12px_rgba(0,0,0,0.5)] transition-all">
+      <div className="relative z-10 shrink-0 border-b border-studio-border bg-[var(--studio-surface)]/85 px-3 py-2.5 backdrop-blur-md shadow-[inset_0_1px_0_var(--glass-highlight),0_8px_28px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_28px_-12px_rgba(0,0,0,0.5)] transition-colors">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex min-w-0 items-center gap-2">
             <div className="h-2 w-2 shrink-0 rounded-full bg-sky-500 dark:bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.75)] animate-pulse" />
@@ -282,10 +290,10 @@ export const ArchitectChat: React.FC = () => {
             <button
               type="button"
               onClick={() => setHistoryOpen((v) => !v)}
-              className={`flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium leading-none transition-all shrink-0 ${
+              className={`flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium leading-none transition-all shrink-0 ${
                 historyOpen
                   ? 'border-sky-500/45 bg-sky-500/20 text-sky-900 dark:text-sky-100'
-                  : 'border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-white/10'
+                  : 'studio-pill text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
               }`}
               title="Toggle conversation history"
             >
@@ -422,27 +430,42 @@ export const ArchitectChat: React.FC = () => {
             );
           }
           const direct = !isUser && !!msg.agentName;
+          if (isUser) {
+            return (
+              <div key={msg.id} className="group flex min-w-0 justify-end">
+                <div className="max-w-[85%] min-w-0 flex flex-col items-end space-y-1">
+                  {msg.agentTarget && (
+                    <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                      → @{msg.agentTarget}
+                    </span>
+                  )}
+                  <div className="typo-body max-w-full min-w-0 px-4 py-3 rounded-2xl rounded-tr-md break-words [overflow-wrap:anywhere] overflow-hidden bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-600 text-white border border-white/25 dark:border-sky-300/20 shadow-[0_10px_28px_-8px_rgba(14,165,233,0.45)]">
+                    {msg.content && <MarkdownContent content={msg.content} isUser />}
+                    {msg.attachments && <div className="mt-2"><AttachmentChips files={msg.attachments} onDark /></div>}
+                  </div>
+                </div>
+              </div>
+            );
+          }
           return (
             <div
               key={msg.id}
-              className={`group flex min-w-0 gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}
+              className="group flex min-w-0 items-start gap-2.5"
             >
-              {!isUser && (
-                <ChatbotAvatar className="w-8 h-8 mt-0.5" />
-              )}
+              <ChatbotAvatar className="w-7 h-7 mt-0.5 shrink-0" />
 
-              <div className={`max-w-[85%] min-w-0 flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
-                <div className={`flex items-center gap-1.5 mb-1 flex-wrap ${isUser ? 'justify-end' : 'justify-start'}`}>
-                  <span className="typo-agent-name font-semibold text-slate-900 dark:text-slate-100">
-                    {isUser ? 'You (Architect)' : direct ? msg.agentName : 'Agent Builder'}
+              <div className="flex-1 min-w-0 flex flex-col items-start space-y-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="typo-agent-name font-semibold text-[var(--studio-text)]">
+                    {direct ? msg.agentName : 'Agent Builder'}
                   </span>
                   {msg.agentTarget && (
-                    <span className="text-[12px] font-mono font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30 backdrop-blur-md">
-                      {isUser ? '→ ' : ''}@{msg.agentTarget}
+                    <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                      @{msg.agentTarget}
                     </span>
                   )}
-                  <span className="typo-metadata font-mono text-slate-600 dark:text-slate-400">{msg.timestamp}</span>
-                  {!isUser && msg.content && <CopyButton text={msg.content} />}
+                  <span className="typo-metadata font-mono text-[var(--studio-text-muted)]">{msg.timestamp}</span>
+                  {msg.content && <CopyButton text={msg.content} />}
                   {msg.recovered && (
                     <span className="typo-status px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 font-medium" title="This reply finished while the page was being refreshed and was recovered from the server">
                       recovered
@@ -450,15 +473,10 @@ export const ArchitectChat: React.FC = () => {
                   )}
                 </div>
 
-                {/* Message Body */}
-                <div
-                  className={`typo-body max-w-full min-w-0 p-3.5 rounded-[22px] break-words [overflow-wrap:anywhere] overflow-hidden ${isUser
-                      ? 'bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-600 text-white rounded-tr-md shadow-[0_10px_28px_-8px_rgba(14,165,233,0.5)] border border-white/25 dark:border-sky-300/20'
-                      : 'bg-white/78 dark:bg-slate-900/65 border border-white/85 dark:border-white/12 text-slate-900 dark:text-slate-100 rounded-tl-md shadow-[0_10px_30px_-10px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_10px_30px_-10px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150'
-                    }`}
-                >
-                  {msg.content && <MarkdownContent content={msg.content} isUser={isUser} />}
-                  {msg.attachments && <div className="mt-2"><AttachmentChips files={msg.attachments} onDark={isUser} /></div>}
+                {/* Editorial open-canvas reply */}
+                <div className="typo-body w-full max-w-full min-w-0 break-words [overflow-wrap:anywhere] overflow-hidden space-y-2">
+                  {msg.content && <MarkdownContent content={msg.content} isUser={false} />}
+                  {msg.attachments && <div className="mt-2"><AttachmentChips files={msg.attachments} onDark={false} /></div>}
                   <GeneratedImages images={msg.images} />
 
                   {msg.autopilot && <AutopilotAnswerCard run={msg.autopilot} />}
@@ -468,7 +486,7 @@ export const ArchitectChat: React.FC = () => {
 
                   {msg.architectureSpec && <SpecCard spec={msg.architectureSpec} />}
 
-                  {!isUser && msg.trace && msg.trace.length > 0 && <CallTrace steps={msg.trace} />}
+                  {msg.trace && msg.trace.length > 0 && <CallTrace steps={msg.trace} />}
 
                   {/* The agent could not get connector data: pop-up pointing to External Tools */}
                   {msg.connectorNotice && (
@@ -484,12 +502,6 @@ export const ArchitectChat: React.FC = () => {
                   )}
                 </div>
               </div>
-
-              {isUser && (
-                <div className="w-7 h-7 rounded-full bg-white/80 dark:bg-slate-800/80 border border-white/90 dark:border-white/15 backdrop-blur-md shadow-sm flex items-center justify-center shrink-0 mt-0.5 text-slate-700 dark:text-slate-200">
-                  <User className="w-3.5 h-3.5" />
-                </div>
-              )}
             </div>
           );
         })}
@@ -498,14 +510,14 @@ export const ArchitectChat: React.FC = () => {
         {isWelcome && (
           <div className="mx-auto max-w-xl py-3 px-1 animate-in fade-in duration-300">
             {/* Hero Header */}
-            <div className="text-center mb-4">
-              <div className="mx-auto mb-2.5 w-11 h-11 rounded-2xl bg-gradient-to-tr from-sky-500 via-blue-600 to-indigo-600 flex items-center justify-center shadow-[0_10px_24px_-6px_rgba(14,165,233,0.55)] ring-1 ring-white/40 text-white">
+            <div className="text-center mb-5">
+              <div className="mx-auto mb-3 w-12 h-12 rounded-2xl bg-gradient-to-tr from-sky-500 via-blue-600 to-indigo-600 flex items-center justify-center shadow-[0_10px_24px_-6px_rgba(14,165,233,0.55)] ring-1 ring-white/40 text-white">
                 <Sparkles className="w-5 h-5" />
               </div>
-              <h3 className="typo-section-heading font-semibold text-slate-950 dark:text-white">
+              <h3 className="text-[20px] font-semibold tracking-tight text-[var(--studio-text)]">
                 Ask anything. Tectonic builds or runs the right agent.
               </h3>
-              <p className="typo-secondary text-slate-700 dark:text-slate-300 mt-1 max-w-sm mx-auto">
+              <p className="text-[14px] text-[var(--studio-text-secondary)] mt-1.5 max-w-md mx-auto">
                 With Autopilot, questions route to existing agents or automatically design and deploy a custom ADK agent.
               </p>
             </div>
@@ -522,7 +534,7 @@ export const ArchitectChat: React.FC = () => {
                       key={q}
                       type="button"
                       onClick={() => send(q, [])}
-                      className="w-full text-left p-3 rounded-2xl bg-white/70 hover:bg-white/90 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] backdrop-blur-2xl backdrop-saturate-150 border border-white/85 dark:border-white/12 hover:border-sky-500/50 shadow-[0_6px_20px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.45)] transition-all group flex items-start justify-between gap-3 active:scale-[0.99]"
+                      className="w-full text-left p-3 rounded-2xl bg-white/80 hover:bg-white dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border border-white/85 dark:border-white/12 hover:border-sky-500/50 shadow-[0_6px_20px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.45)] transition-[transform,colors,border-color] duration-150 group flex items-start justify-between gap-3 active:scale-[0.99]"
                     >
                       <div className="flex items-start gap-2.5 flex-1 min-w-0">
                         <div className="w-6 h-6 rounded-lg bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25 flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
@@ -552,7 +564,7 @@ export const ArchitectChat: React.FC = () => {
                       type="button"
                       onClick={() => send(b.prompt, [], { guided: true })}
                       title={b.prompt}
-                      className="w-full text-left p-3 rounded-2xl bg-white/70 hover:bg-white/90 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] backdrop-blur-2xl backdrop-saturate-150 border border-white/85 dark:border-white/12 hover:border-indigo-500/50 shadow-[0_6px_20px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.45)] transition-all group flex items-start gap-2.5 active:scale-[0.99]"
+                      className="w-full text-left p-3 rounded-2xl bg-white/80 hover:bg-white dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border border-white/85 dark:border-white/12 hover:border-indigo-500/50 shadow-[0_6px_20px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.45)] transition-[transform,colors,border-color] duration-150 group flex items-start gap-2.5 active:scale-[0.99]"
                     >
                       <ChatbotAvatar className="w-7 h-7 mt-0.5 group-hover:scale-105 transition-transform" />
                       <div className="flex-1 min-w-0">
@@ -611,7 +623,7 @@ export const ArchitectChat: React.FC = () => {
 
       {/* Follow-ups for the latest reply */}
       {!isWelcome && !isChatLoading && (
-        <div className="relative z-10 flex shrink-0 items-center gap-2 overflow-x-auto border-t border-white/80 dark:border-white/10 bg-white/60 dark:bg-slate-900/55 backdrop-blur-2xl backdrop-saturate-150 px-3 py-1.5 no-scrollbar">
+        <div className="relative z-10 flex shrink-0 items-center gap-2 overflow-x-auto bg-white/75 dark:bg-slate-900/75 backdrop-blur-md px-3 py-1.5 no-scrollbar">
           <span className="typo-metadata shrink-0 uppercase font-semibold leading-none text-slate-600 dark:text-slate-400">Next:</span>
           {followUps(lastAssistant).map((f) => (
             <button
@@ -630,8 +642,8 @@ export const ArchitectChat: React.FC = () => {
 
       {/* Input Chat Box */}
       <form onSubmit={handleSubmit} onDrop={attach.onDrop} onDragOver={(e) => e.preventDefault()}
-        className="relative z-10 p-3 border-t border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-900/60 backdrop-blur-2xl backdrop-saturate-150 shrink-0 shadow-[0_-8px_30px_-12px_rgba(15,23,42,0.1)] dark:shadow-[0_-8px_30px_-12px_rgba(0,0,0,0.45)]">
-        <div className="mb-2 flex items-center justify-between gap-2 min-w-0">
+        className="relative z-10 p-2.5 bg-gradient-to-t from-[var(--studio-bg)] via-[var(--studio-surface)]/85 to-transparent backdrop-blur-md shrink-0">
+        <div className="mb-1.5 flex items-center justify-between gap-1.5 min-w-0">
           <div className="min-w-0 flex-1">
             <AgentTargetPicker />
           </div>
@@ -674,22 +686,22 @@ export const ArchitectChat: React.FC = () => {
               : autopilot
                 ? 'Ask anything or describe an agent to build (Shift+Enter for newline)…'
                 : 'Describe an agent to build, or type @ to pick one…'}
-            className="typo-body w-full resize-none bg-white/85 dark:bg-slate-950/70 backdrop-blur-xl border border-slate-900/12 dark:border-white/15 rounded-2xl pl-9 pr-10 py-2.5 text-slate-950 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:border-sky-500/70 focus:ring-2 focus:ring-sky-500/25 transition-all min-h-[42px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-inner"
+            className="w-full resize-none overflow-y-auto no-scrollbar bg-[var(--input-bg)] border border-[var(--input-border)] rounded-2xl pl-9 pr-11 py-2 text-[13.5px] leading-snug text-[var(--studio-text)] placeholder-[var(--studio-text-muted)] focus:outline-none focus:border-sky-500/70 focus:ring-2 focus:ring-sky-500/20 transition-all min-h-[40px]"
           />
           {isChatLoading || isGeneratingAgent ? (
             <button
               type="button"
               onClick={stopExecution}
-              className="absolute bottom-[7px] right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-rose-500 hover:bg-rose-600 text-white font-bold transition-all shadow-md shadow-rose-500/35 active:scale-95 group"
+              className="absolute bottom-[5px] right-1.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-rose-600 hover:bg-rose-500 text-white font-bold transition-all shadow-sm active:scale-95 group"
               title="Stop execution and free chat (Esc)"
             >
-              <Square className="h-3 w-3 fill-current group-hover:scale-90 transition-transform" />
+              <Square className="h-3.5 w-3.5 fill-current group-hover:scale-90 transition-transform" />
             </button>
           ) : (
             <button
               type="submit"
               disabled={!inputVal.trim() && attach.files.length === 0}
-              className="absolute bottom-[7px] right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold transition-all disabled:opacity-30 disabled:hover:from-sky-500 disabled:hover:to-blue-600 shadow-md shadow-sky-500/35 active:scale-95"
+              className="absolute bottom-[5px] right-1.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold transition-all disabled:cursor-not-allowed disabled:opacity-30 shadow-md shadow-sky-500/35 active:scale-95"
               title={autopilot && !target ? 'Send (autopilot)' : 'Send'}
             >
               <Send className="h-3.5 w-3.5" />

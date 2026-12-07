@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, Eye, EyeOff, KeyRound, Loader2, Lock, Save, Server, Trash2, UserRound, X } from 'lucide-react';
 import { useAgentStudioStore } from '../../store/useAgentStudioStore';
 import { useIsLightTheme } from '../../hooks/useIsLightTheme';
@@ -219,7 +219,7 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
         aria-checked={active}
         disabled={!!busy || (value === 'custom' && s?.can_customize === false)}
         onClick={() => choose(value)}
-        className={`flex flex-1 items-start gap-2 rounded-lg px-3 py-2 text-left transition-all disabled:opacity-50 ${shown ? 'bg-white/10 ring-1 ring-sky-400/60' : 'hover:bg-white/5'}`}
+        className={`flex flex-1 cursor-pointer items-start gap-2 rounded-lg px-3 py-2 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50 ${shown ? 'bg-white/10 ring-1 ring-sky-400/60' : 'hover:bg-white/5'}`}
       >
         <span className="mt-0.5">{icon}</span>
         <span className="min-w-0">
@@ -266,7 +266,7 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
               </span>
             </div>
           </div>
-          <button onClick={onClose} title="Close" className="absolute right-3 top-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} title="Close" aria-label="Close settings" className="absolute right-3 top-3 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button>
         </div>
 
         <p className="text-xs leading-relaxed text-slate-300">

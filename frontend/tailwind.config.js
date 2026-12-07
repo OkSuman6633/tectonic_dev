@@ -1,7 +1,7 @@
 /** @type {import('tailwindcss').Config} */
 
 // "Obsidian" design system. The slate / sky / indigo scales are remapped so every existing
-// component picks up the new neutrals and neon accents without per-file edits:
+// component picks up the cool obsidian neutrals and neon accents without per-file edits:
 //   slate  -> cool obsidian neutrals
 //   sky    -> neon cyan   (Builder agent, primary actions, focus)
 //   indigo -> violet      (shared modules, module traffic)

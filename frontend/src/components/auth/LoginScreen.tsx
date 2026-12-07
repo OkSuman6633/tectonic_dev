@@ -58,23 +58,23 @@ export const LoginScreen: React.FC = () => {
   };
 
   const field =
-    'h-10 w-full rounded-lg border border-white/10 bg-studio-surface/90 px-3 text-sm leading-none text-slate-100 placeholder-slate-500 focus:border-sky-500/50 focus:outline-none transition-colors';
+    'h-11 w-full rounded-xl border border-[var(--input-border)] bg-[var(--input-bg)] px-3.5 text-[14.5px] leading-none text-[var(--studio-text)] placeholder-[var(--studio-text-muted)] focus:border-sky-500/75 focus:outline-none transition-colors';
 
   return (
-    <div className="relative min-h-[100dvh] h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-studio-bg font-sans text-[var(--studio-text)]">
-      <ThemeToggle className="absolute right-3 top-3 sm:right-4 sm:top-4 z-10" />
-      <div className="flex min-h-full items-center justify-center px-3 py-12 sm:px-4 sm:py-10">
+    <div className="relative min-h-[100dvh] h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-transparent font-sans text-[var(--studio-text)]">
+      <ThemeToggle className="absolute right-4 top-4 z-10" />
+      <div className="flex min-h-full items-center justify-center px-4 py-12">
         <form
           onSubmit={submit}
-          className="w-full max-w-sm rounded-2xl border border-white/10 bg-studio-card/90 p-5 sm:p-6 shadow-2xl backdrop-blur-xl"
+          className="studio-popover relative w-full max-w-md overflow-hidden rounded-2xl p-6 sm:p-8"
         >
-          <div className="mb-6 flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-gradient-to-br from-sky-300 via-sky-400 to-indigo-500 shadow-md">
-              <Box className="h-5 w-5 text-white" strokeWidth={2.4} />
+          <div className="mb-6 flex items-center gap-3.5">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-sky-300 via-sky-400 to-indigo-500 shadow-md">
+              <Box className="h-5 w-5 text-white" strokeWidth={2.3} />
             </div>
             <div>
-              <h1 className="typo-section-heading text-lg font-bold">Tectonic Agent Studio</h1>
-              <div className="typo-secondary text-xs text-slate-400">
+              <h1 className="text-xl font-semibold tracking-tight text-[var(--studio-text)]">Tectonic Agent Studio</h1>
+              <div className="text-[13.5px] text-[var(--studio-text-muted)]">
                 {registering ? 'Create your local workspace' : 'Sign in to your workspace'}
               </div>
             </div>
@@ -197,7 +197,7 @@ export const LoginScreen: React.FC = () => {
           <button
             type="submit"
             disabled={busy || (registering && (!isUsernameValid || !isPasswordLongEnough || !passwordsMatch))}
-            className="mt-5 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-sky-400 text-[14px] font-semibold leading-none text-[#05222E] transition-colors hover:bg-sky-300 disabled:opacity-50"
+            className="mt-6 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-400 text-[15px] font-semibold leading-none text-[#05222E] shadow-sm transition-colors hover:bg-sky-300 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -213,7 +213,7 @@ export const LoginScreen: React.FC = () => {
             {registering ? 'Already have an account?' : 'New here?'}{' '}
             <button
               type="button"
-              className="font-medium text-sky-400 hover:underline"
+              className="cursor-pointer font-medium text-sky-400 hover:underline"
               onClick={() => {
                 setMode(registering ? 'login' : 'register');
                 setError('');

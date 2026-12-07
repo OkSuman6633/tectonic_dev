@@ -77,9 +77,9 @@ function ModuleNodeImpl({ data, selected }: NodeProps<ModuleFlowNode>) {
       style={{
         width: MODULE_NODE_WIDTH,
         height: MODULE_NODE_HEIGHT,
-        boxShadow: `0 0 0 1px ${selected ? style.color : 'transparent'}, 0 6px 22px -10px ${live ? style.color : 'transparent'}`,
+        boxShadow: `inset 0 1px 0 var(--glass-highlight), 0 0 0 1px ${selected ? style.color : 'transparent'}, 0 8px 24px -10px ${live ? style.color : 'transparent'}`,
       }}
-      className="relative overflow-hidden rounded-lg border border-dashed border-studio-border bg-studio-surface/95 px-3 py-2.5 font-sans select-none"
+      className="relative overflow-hidden rounded-xl border border-dashed border-studio-border bg-[var(--glass-bg)] backdrop-blur-xl px-3 py-2.5 font-sans select-none transition-colors hover:border-indigo-400/45"
     >
       <Handle type="target" position={Position.Top} className="!h-1.5 !w-1.5 !border-0 !bg-slate-500/50" />
 

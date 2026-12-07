@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { Check, Copy, Terminal } from 'lucide-react';
 
 interface MarkdownContentProps {
   content: string;
@@ -8,33 +9,78 @@ interface MarkdownContentProps {
   isUser?: boolean;
 }
 
-export const MarkdownContent: React.FC<MarkdownContentProps> = ({ 
+function extractText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractText).join('');
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) return extractText(node.props.children);
+  return '';
+}
+
+const CodeBlock: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [copied, setCopied] = useState(false);
+  const childEl = React.isValidElement<{ className?: string }>(children) ? children : null;
+  const match = /language-([\w+-]+)/.exec(childEl?.props?.className ?? '');
+  const lang = match?.[1] ?? 'code';
+  const raw = extractText(children).replace(/\n$/, '');
+
+  const copy = () => {
+    navigator.clipboard?.writeText(raw).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    }).catch(() => {});
+  };
+
+  return (
+    <div className="my-2.5 max-w-full overflow-hidden rounded-2xl border border-slate-300/75 dark:border-white/12 bg-slate-900 dark:bg-[#080B14] shadow-[0_6px_20px_-10px_rgba(15,23,42,0.35)]">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-mono text-slate-300">
+        <span className="flex items-center gap-1.5 truncate uppercase tracking-wider text-slate-400">
+          <Terminal className="h-3 w-3 shrink-0 text-sky-400" />
+          <span>{lang}</span>
+        </span>
+        <button
+          type="button"
+          onClick={copy}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-sans font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+          title="Copy code"
+        >
+          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre className="font-mono max-w-full overflow-x-auto p-3 text-[12px] leading-relaxed text-sky-100/95">
+        {children}
+      </pre>
+    </div>
+  );
+};
+
+export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(({ 
   content, 
   className = '', 
   isUser = false 
 }) => {
   return (
-    <div className={`markdown-content text-xs leading-relaxed space-y-2 ${isUser ? 'text-white' : 'text-slate-800 dark:text-slate-200'} ${className}`}>
+    <div className={`markdown-content min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[14px] leading-[1.68] space-y-2.5 ${isUser ? 'text-white dark:text-[var(--studio-text)]' : 'text-[var(--studio-text)]'} ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           h1: ({ children }) => (
-            <h1 className="text-sm font-bold text-sky-700 dark:text-sky-300 mt-2.5 mb-1.5 flex items-center gap-1.5 border-b border-slate-200/80 dark:border-white/10 pb-1">
+            <h1 className="text-[16px] font-semibold text-[var(--studio-text)] mt-3 mb-1.5 flex flex-wrap items-center gap-1.5 border-b border-studio-border pb-1.5">
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-xs font-bold text-sky-600 dark:text-sky-400 mt-2 mb-1 flex items-center gap-1.5">
+            <h2 className="text-[15px] font-semibold text-[var(--studio-text)] mt-2.5 mb-1 flex flex-wrap items-center gap-1.5">
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 mt-2 mb-1">
+            <h3 className="text-[14px] font-semibold text-[var(--studio-text-secondary)] mt-2 mb-1">
               {children}
             </h3>
           ),
           h4: ({ children }) => (
-            <h4 className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 uppercase tracking-wider mt-2 mb-1">
+            <h4 className="text-[12.5px] font-semibold text-[var(--studio-text-muted)] uppercase tracking-wider mt-2 mb-1">
               {children}
             </h4>
           ),
@@ -63,14 +109,16 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
               {children}
             </strong>
           ),
+          pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
           code: ({ inline, className: codeClass, children, ...props }: any) => {
-            if (inline) {
+            const isBlock = inline === false || Boolean(codeClass) || String(children).includes('\n');
+            if (!isBlock) {
               return (
                 <code
-                  className={`font-mono px-1.5 py-0.5 rounded text-[11px] ${
+                  className={`font-mono px-1.5 py-0.5 rounded-md text-[13px] break-words [overflow-wrap:anywhere] ${
                     isUser
-                      ? 'bg-sky-700/80 text-white border border-sky-400/30'
-                      : 'bg-slate-100 text-sky-800 border-slate-300/80 dark:bg-slate-900/90 dark:text-sky-300 dark:border-white/10'
+                      ? 'bg-white/15 text-white border border-white/20'
+                      : 'bg-slate-200/70 text-sky-800 border border-slate-300/60 dark:bg-white/[0.08] dark:text-sky-300 dark:border-white/10'
                   }`}
                   {...props}
                 >
@@ -79,9 +127,9 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
               );
             }
             return (
-              <pre className="font-mono p-2.5 rounded-xl bg-slate-900 text-sky-200 dark:bg-slate-950/90 dark:text-sky-300 border border-slate-200/80 dark:border-white/10 text-xs overflow-x-auto my-2">
-                <code {...props}>{children}</code>
-              </pre>
+              <code className={codeClass} {...props}>
+                {children}
+              </code>
             );
           },
           blockquote: ({ children }) => (
@@ -90,8 +138,8 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
             </blockquote>
           ),
           table: ({ children }) => (
-            <div className="overflow-x-auto my-2.5 rounded-lg border border-slate-200 dark:border-white/10 shadow-sm">
-              <table className="min-w-full divide-y divide-slate-200 dark:divide-white/10 text-left text-xs">
+            <div className="max-w-full overflow-x-auto my-2.5 rounded-lg border border-slate-200 dark:border-white/10 shadow-sm">
+              <table className="min-w-full divide-y divide-slate-200 dark:divide-white/10 text-left text-[13px]">
                 {children}
               </table>
             </div>
@@ -126,7 +174,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
               href={href} 
               target="_blank" 
               rel="noopener noreferrer" 
-              className="text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 underline underline-offset-2 transition-colors"
+              className="break-words [overflow-wrap:anywhere] text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 underline underline-offset-2 transition-colors"
             >
               {children}
             </a>
@@ -156,4 +204,4 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
       </ReactMarkdown>
     </div>
   );
-};
+});

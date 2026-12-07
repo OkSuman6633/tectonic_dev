@@ -33,13 +33,13 @@ function Row({ e }: { e: AuditEvent }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="border-b border-white/[0.05]">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1 px-2.5 sm:px-3 py-1.5 text-left hover:bg-white/[0.03]">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full min-w-0 cursor-pointer flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1 px-2.5 sm:px-3 py-1.5 text-left hover:bg-[var(--studio-hover)]">
         <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)] transition-transform ${open ? 'rotate-90' : ''}`} />
         <span className="typo-code w-10 shrink-0 text-[var(--studio-text-muted)]">#{e.sequence}</span>
         <span className="typo-code w-[4.5rem] shrink-0 text-[var(--studio-text-muted)]">{new Date(e.occurred_at).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
-        <span className="shrink-0 sm:w-44"><Chip tone={TYPE_TONE[e.event_type] ?? 'neutral'}>{e.event_type}</Chip></span>
-        <span className="typo-code max-w-[140px] sm:w-36 shrink-0 truncate text-[var(--studio-text-secondary)]">{e.source}</span>
-        <span className="typo-secondary min-w-0 flex-1 basis-full sm:basis-auto truncate text-[var(--studio-text)]">{summary(e)}</span>
+        <span className="max-w-full shrink-0"><Chip tone={TYPE_TONE[e.event_type] ?? 'neutral'}>{e.event_type}</Chip></span>
+        <span className="typo-code max-w-[120px] shrink-0 truncate text-[var(--studio-text-secondary)]" title={e.source}>{e.source}</span>
+        <span className="typo-secondary min-w-0 flex-1 basis-full sm:basis-auto truncate text-[var(--studio-text)]" title={summary(e)}>{summary(e)}</span>
         {e.team && <Chip>{e.team}</Chip>}
       </button>
       {open && (
@@ -86,7 +86,7 @@ export function AuditWindow() {
               {v.valid ? <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--status-good)' }} /> : <ShieldX className="h-4 w-4 shrink-0" style={{ color: 'var(--status-bad)' }} />}
               <span className="font-medium text-[var(--studio-text)]">{v.valid ? 'Chain intact' : `Tampering detected at entry #${v.break_at_sequence}`}</span>
               <span className="text-[var(--studio-text-secondary)]">{v.verified_count} entries verified · {v.algorithm}</span>
-              {v.head_hash && <span className="sm:ml-auto truncate font-mono text-[10.5px] text-[var(--studio-text-muted)]">head {v.head_hash.slice(0, 20)}…</span>}
+              {v.head_hash && <span className="min-w-0 max-w-full sm:ml-auto truncate font-mono text-[10.5px] text-[var(--studio-text-muted)]">head {v.head_hash.slice(0, 20)}…</span>}
               <Button busy={verify.loading} onClick={() => void verify.refresh()}>Re-verify</Button>
             </div>
           )}

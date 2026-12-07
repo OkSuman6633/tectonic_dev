@@ -99,11 +99,11 @@ function PromptDetail({ name, onChange }: { name: string; onChange: () => void }
           {versions.map((v) => (
             <li key={v.version_id}>
               <button type="button" onClick={() => setSelected(v.version_id)}
-                className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] leading-none transition-colors ${sel?.version_id === v.version_id ? 'bg-sky-400/10' : 'hover:bg-white/[0.04]'}`}>
-                <span className="w-24 shrink-0 truncate font-mono text-[var(--studio-text)]">{v.version}</span>
+                className={`flex min-h-[30px] w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2 py-1.5 text-left text-[12px] leading-snug transition-colors ${sel?.version_id === v.version_id ? 'bg-sky-400/10' : 'hover:bg-[var(--studio-hover)]'}`}>
+                <span className="max-w-[110px] shrink-0 truncate font-mono text-[var(--studio-text)]">{v.version}</span>
                 <Chip tone={STATUS_TONE[v.status] ?? 'neutral'}>{v.status}</Chip>
                 <span className="ml-auto truncate tabular-nums text-[var(--studio-text-secondary)]">{v.pass_rate != null ? `${(v.pass_rate * 100).toFixed(0)}% pass` : 'no outcomes'} · n={v.samples}</span>
-                <span className="w-32 shrink-0 text-right tabular-nums text-[10.5px] text-[var(--studio-text-muted)]">{new Date(v.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                <span className="shrink-0 text-right tabular-nums text-[10.5px] text-[var(--studio-text-muted)]">{new Date(v.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
               </button>
             </li>
           ))}
@@ -173,7 +173,7 @@ export function PromptOpsWindow() {
   return (
     <BackendGate error={prompts.error} loading={prompts.loading && !prompts.data}>
       <div className="flex h-full min-h-0 flex-col md:flex-row">
-        <aside className="flex max-h-44 md:max-h-none w-full md:w-56 shrink-0 flex-col border-b md:border-b-0 md:border-r border-studio-border">
+        <aside className="flex max-h-44 md:max-h-none w-full md:w-44 lg:w-52 shrink-0 flex-col border-b md:border-b-0 md:border-r border-studio-border">
           <div className="p-2">
             <form className="flex items-center gap-2" onSubmit={(e) => {
               e.preventDefault();

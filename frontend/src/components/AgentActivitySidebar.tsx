@@ -42,8 +42,11 @@ export const AgentActivitySidebar: React.FC<{ onSelectAgent: (id: string) => voi
               type="button"
               onClick={() => onSelectAgent(id)}
               style={{ paddingLeft: 8 + depth * 10 }}
-              className={`flex min-h-[38px] w-full items-center gap-2 rounded-md border py-1.5 pr-2 text-left transition-colors ${selectedId === id ? 'border-sky-500/40 bg-sky-500/10' : 'border-transparent hover:bg-white/5'
-                }`}
+              className={`flex min-h-[40px] w-full cursor-pointer items-center gap-2 rounded-xl border py-1.5 pr-2.5 text-left transition-all ${
+                selectedId === id
+                  ? 'border-sky-500/45 bg-sky-500/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
+                  : 'border-transparent hover:border-studio-border hover:bg-[var(--studio-hover)]'
+              }`}
             >
               <span
                 className={`h-2 w-2 shrink-0 rounded-full ${style.pulse ? 'animate-pulse' : ''}`}

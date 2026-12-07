@@ -6,59 +6,67 @@
 
 @layer base {
 
-  /* Dark (default): macOS-style vibrancy. Surfaces are translucent and frosted by backdrop blur. */
+  /* Dark (default): Obsidian Glass vibrancy with atmospheric radial backdrop. */
   :root {
     color-scheme: dark;
     /* Global Typography System Tokens */
     --font-sans: 'Geist', 'Geist Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    --text-page-heading: 26px;
+    --text-page-heading: 28px;
     --font-weight-page-heading: 600;
-    --text-section-heading: 18px;
+    --text-section-heading: 19px;
     --font-weight-section-heading: 600;
     --text-panel-heading: 15px;
     --font-weight-panel-heading: 600;
-    --text-agent-name: 14px;
+    --text-agent-name: 14.5px;
     --font-weight-agent-name: 600;
-    --text-body: 14px;
+    --text-body: 15px;
     --font-weight-body: 400;
-    --text-secondary: 13px;
+    --text-secondary: 13.5px;
     --font-weight-secondary: 400;
-    --text-metadata: 12px;
+    --text-metadata: 12.5px;
     --font-weight-metadata: 400;
-    --text-status: 12px;
+    --text-status: 12.5px;
     --font-weight-status: 500;
-    --text-code: 12px;
-    --text-logs: 12px;
+    --text-code: 13px;
+    --text-logs: 12.5px;
     --font-weight-code: 400;
 
-    --leading-heading: 1.25;
-    --leading-body: 1.6;
-    --leading-metadata: 1.45;
-    --leading-code: 1.5;
+    --leading-heading: 1.3;
+    --leading-body: 1.65;
+    --leading-metadata: 1.5;
+    --leading-code: 1.55;
 
     --studio-bg: #07090F;
     --studio-surface: rgba(15, 18, 28, 0.94);
-    /* solid crisp window surface */
     --studio-card: rgba(23, 27, 40, 0.92);
-    /* crisp elevated card surface */
     --studio-border: rgba(255, 255, 255, 0.14);
+    --studio-border-strong: rgba(255, 255, 255, 0.22);
     --studio-hover: rgba(255, 255, 255, 0.1);
     --studio-text: #F8FAFC;
     --studio-text-secondary: #CBD5E1;
     --studio-text-muted: #94A3B8;
+
     --glass-bg: rgba(15, 18, 28, 0.95);
     --glass-card-bg: rgba(23, 27, 40, 0.94);
     --glass-card-hover: rgba(31, 37, 54, 0.98);
     --glass-border: rgba(255, 255, 255, 0.14);
     --glass-highlight: rgba(255, 255, 255, 0.16);
-    --glass-blur: blur(12px) saturate(140%);
+    --glass-blur: blur(8px);
+
+    --pill-bg: rgba(255, 255, 255, 0.06);
+    --pill-hover: rgba(255, 255, 255, 0.12);
+    --pill-border: rgba(255, 255, 255, 0.12);
+    --input-bg: rgba(10, 14, 24, 0.85);
+    --input-border: rgba(255, 255, 255, 0.14);
+
     --popover-bg: #131724;
     --window-header: rgba(255, 255, 255, 0.04);
     --window-focus: rgba(56, 189, 248, 0.45);
     --scrollbar-thumb: rgba(255, 255, 255, 0.22);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
+
     --accent-cyan: #2DD4FF;
     --accent-violet: #A78BFA;
     --accent-emerald: #34D399;
@@ -67,28 +75,38 @@
     --accent-rose: #FB7185;
   }
 
-  /* "Obsidian" — light, high-contrast solid corporate */
+  /* Light mode: Crisp high-contrast daylight surfaces with atmospheric tint */
   .light {
     color-scheme: light;
     --studio-bg: #F3F5F8;
     --studio-surface: rgba(255, 255, 255, 0.97);
     --studio-card: #F8FAFC;
     --studio-border: rgba(15, 23, 42, 0.14);
+    --studio-border-strong: rgba(15, 23, 42, 0.22);
     --studio-hover: #E9ECF1;
     --studio-text: #0B0F19;
     --studio-text-secondary: #334155;
     --studio-text-muted: #64748B;
+
     --glass-bg: rgba(255, 255, 255, 0.97);
     --glass-card-bg: #F8FAFC;
     --glass-card-hover: #EFF3F8;
     --glass-border: rgba(15, 23, 42, 0.14);
+    --glass-highlight: rgba(255, 255, 255, 0.96);
+    --glass-blur: blur(8px);
+
+    --pill-bg: rgba(15, 23, 42, 0.05);
+    --pill-hover: rgba(15, 23, 42, 0.09);
+    --pill-border: rgba(15, 23, 42, 0.12);
+    --input-bg: #FFFFFF;
+    --input-border: rgba(15, 23, 42, 0.15);
+
     --window-header: #F8FAFC;
     --window-focus: rgba(37, 99, 235, 0.35);
-    --glass-highlight: rgba(255, 255, 255, 0.96);
-    --glass-blur: blur(12px) saturate(135%);
     --popover-bg: #FFFFFF;
     --scrollbar-thumb: rgba(0, 0, 0, 0.14);
     --scrollbar-thumb-hover: rgba(0, 0, 0, 0.26);
+
     --accent-cyan: #0891B2;
     --accent-violet: #7C3AED;
     --accent-emerald: #059669;
@@ -214,29 +232,196 @@
     word-break: break-word;
   }
 
-  /* Sonoma-style wallpaper: what the glass frosts. GPU-only animation (transform). */
+  /* Subtle architectural dot matrix over the ambient wallpaper for spatial depth */
+  body::after,
+  .studio-dot-grid {
+    background-image: radial-gradient(circle, rgba(148, 163, 184, 0.08) 0.7px, transparent 1.35px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(ellipse 85% 75% at 50% 45%, black 35%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 45%, black 35%, transparent 100%);
+  }
+
+  .studio-dot-grid::before,
+  .studio-dot-grid::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 400ms ease;
+  }
+
+  /* Starlight Layer A: sweeping diagonal wave across the 24px dot matrix */
+  .studio-dot-grid::before {
+    background-image: radial-gradient(
+      circle,
+      rgba(224, 242, 254, 0.95) 0.9px,
+      rgba(56, 189, 248, 0.45) 2.1px,
+      transparent 4.2px
+    );
+    background-size: 24px 24px;
+    background-position: 0 0;
+    mask-image: linear-gradient(
+      125deg,
+      transparent 0%,
+      transparent 38%,
+      rgba(0, 0, 0, 0.45) 45%,
+      black 50%,
+      rgba(0, 0, 0, 0.45) 55%,
+      transparent 62%,
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      125deg,
+      transparent 0%,
+      transparent 38%,
+      rgba(0, 0, 0, 0.45) 45%,
+      black 50%,
+      rgba(0, 0, 0, 0.45) 55%,
+      transparent 62%,
+      transparent 100%
+    );
+    mask-size: 260% 260%;
+    -webkit-mask-size: 260% 260%;
+    mask-position: 100% 100%;
+    -webkit-mask-position: 100% 100%;
+  }
+
+  /* Starlight Layer B: staggered constellation pockets drifting counter-diagonal */
+  .studio-dot-grid::after {
+    background-image: radial-gradient(
+      circle,
+      rgba(248, 250, 252, 0.95) 0.95px,
+      rgba(167, 139, 250, 0.48) 2.2px,
+      transparent 4.6px
+    );
+    background-size: 48px 48px;
+    background-position: -12px -12px;
+    mask-image:
+      radial-gradient(circle 130px at 28% 32%, black 0%, rgba(0, 0, 0, 0.45) 45%, transparent 100%),
+      radial-gradient(circle 150px at 74% 68%, black 0%, rgba(0, 0, 0, 0.4) 45%, transparent 100%);
+    -webkit-mask-image:
+      radial-gradient(circle 130px at 28% 32%, black 0%, rgba(0, 0, 0, 0.45) 45%, transparent 100%),
+      radial-gradient(circle 150px at 74% 68%, black 0%, rgba(0, 0, 0, 0.4) 45%, transparent 100%);
+    mask-size: 190% 190%;
+    -webkit-mask-size: 190% 190%;
+    mask-position: 0% 100%;
+    -webkit-mask-position: 0% 100%;
+  }
+
+  .light .studio-dot-grid::before {
+    background-image: radial-gradient(
+      circle,
+      rgba(14, 165, 233, 0.78) 0.9px,
+      rgba(56, 189, 248, 0.32) 2.1px,
+      transparent 4.2px
+    );
+  }
+
+  .light .studio-dot-grid::after {
+    background-image: radial-gradient(
+      circle,
+      rgba(99, 102, 241, 0.78) 0.95px,
+      rgba(129, 140, 248, 0.34) 2.2px,
+      transparent 4.5px
+    );
+  }
+
+  .studio-dot-grid.is-processing::before {
+    opacity: 0.95;
+    will-change: mask-position, opacity;
+    animation: dot-wave-sweep 3.2s linear infinite;
+  }
+
+  .studio-dot-grid.is-processing::after {
+    opacity: 0.9;
+    will-change: mask-position, opacity;
+    animation: dot-cluster-drift 4.6s ease-in-out infinite alternate;
+  }
+
+  @keyframes dot-wave-sweep {
+    0% {
+      mask-position: 100% 100%;
+      -webkit-mask-position: 100% 100%;
+    }
+    100% {
+      mask-position: 0% 0%;
+      -webkit-mask-position: 0% 0%;
+    }
+  }
+
+  @keyframes dot-cluster-drift {
+    0% {
+      mask-position: 0% 100%;
+      -webkit-mask-position: 0% 100%;
+    }
+    100% {
+      mask-position: 100% 0%;
+      -webkit-mask-position: 100% 0%;
+    }
+  }
+
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  .light body::after,
+  .light .studio-dot-grid {
+    background-image: radial-gradient(circle, rgba(15, 23, 42, 0.055) 0.7px, transparent 1.35px);
+  }
+
+  /* Accessible keyboard focus ring across all interactive elements */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--window-focus);
+    outline-offset: 1px;
+  }
+
+  /* Sonoma-style wallpaper: pre-feathered gradients without costly full-screen CSS filter blur. */
   body::before {
     content: '';
     position: fixed;
-    inset: -20%;
-    z-index: -1;
+    inset: 0;
+    z-index: -2;
     pointer-events: none;
+    transform: translateZ(0);
     background:
-      radial-gradient(38% 42% at 18% 22%, rgba(99, 102, 241, 0.55), transparent 70%),
-      radial-gradient(34% 40% at 82% 18%, rgba(217, 70, 239, 0.32), transparent 70%),
-      radial-gradient(40% 45% at 72% 86%, rgba(20, 184, 166, 0.38), transparent 70%),
-      radial-gradient(30% 36% at 28% 92%, rgba(45, 212, 255, 0.3), transparent 70%),
-      radial-gradient(60% 60% at 50% 50%, rgba(30, 27, 75, 0.6), transparent 80%);
-    filter: blur(40px);
-    animation: wallpaper-drift 48s ease-in-out infinite alternate;
+      radial-gradient(46% 50% at 18% 22%, rgba(99, 102, 241, 0.36), transparent 72%),
+      radial-gradient(42% 48% at 82% 18%, rgba(217, 70, 239, 0.22), transparent 72%),
+      radial-gradient(48% 52% at 72% 86%, rgba(20, 184, 166, 0.24), transparent 72%),
+      radial-gradient(38% 44% at 28% 92%, rgba(45, 212, 255, 0.2), transparent 72%),
+      radial-gradient(70% 70% at 50% 50%, rgba(30, 27, 75, 0.45), transparent 80%);
   }
 
   .light body::before {
     background:
-      radial-gradient(38% 42% at 18% 22%, rgba(129, 140, 248, 0.35), transparent 70%),
-      radial-gradient(34% 40% at 82% 18%, rgba(244, 114, 182, 0.22), transparent 70%),
-      radial-gradient(40% 45% at 72% 86%, rgba(45, 212, 191, 0.28), transparent 70%),
-      radial-gradient(30% 36% at 28% 92%, rgba(56, 189, 248, 0.25), transparent 70%);
+      radial-gradient(46% 50% at 18% 22%, rgba(129, 140, 248, 0.25), transparent 72%),
+      radial-gradient(42% 48% at 82% 18%, rgba(244, 114, 182, 0.16), transparent 72%),
+      radial-gradient(48% 52% at 72% 86%, rgba(45, 212, 191, 0.2), transparent 72%),
+      radial-gradient(38% 44% at 28% 92%, rgba(56, 189, 248, 0.18), transparent 72%);
+  }
+
+  @keyframes msg-slide-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  .animate-msg-in {
+    animation: msg-slide-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   @keyframes wallpaper-drift {
@@ -306,6 +491,11 @@
   @media (prefers-reduced-motion: reduce) {
     body::before {
       animation: none;
+    }
+    .studio-dot-grid.is-processing::before,
+    .studio-dot-grid.is-processing::after {
+      animation: none;
+      opacity: 0.45;
     }
   }
 
@@ -685,13 +875,47 @@
   display: none;
 }
 
-/* ---- Solid High-Clarity Surfaces -------------------------------------------------------------- */
+/* ---- Refined Obsidian Glass Surfaces --------------------------------------------------------- */
 .glass {
   background: var(--studio-surface);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 0 var(--glass-highlight), 0 0 0 0.5px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 0 var(--glass-highlight), 0 8px 28px -12px rgba(0, 0, 0, 0.55);
+}
+
+.studio-pill {
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.studio-pill:hover {
+  background: var(--pill-hover);
+  border-color: var(--studio-border-strong);
+}
+
+.light .studio-pill {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.8), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.studio-popover {
+  background: var(--popover-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--studio-border-strong);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-highlight),
+    0 24px 56px -16px rgba(0, 0, 0, 0.72),
+    0 6px 16px -6px rgba(0, 0, 0, 0.45);
+}
+
+.light .studio-popover {
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 20px 44px -14px rgba(15, 23, 42, 0.2),
+    0 4px 12px -4px rgba(15, 23, 42, 0.08);
 }
 
 .studio-window {
@@ -699,40 +923,48 @@
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
-  border-radius: 12px;
+  border-radius: 14px;
   box-shadow:
     inset 0 1px 0 0 var(--glass-highlight),
-    0 0 0 0.5px rgba(0, 0, 0, 0.55),
-    0 18px 40px -16px rgba(0, 0, 0, 0.65),
-    0 6px 14px -8px rgba(0, 0, 0, 0.4);
-  transition: box-shadow 200ms ease, border-color 200ms ease, background-color 200ms ease;
+    0 0 0 0.5px rgba(0, 0, 0, 0.5),
+    0 20px 44px -16px rgba(0, 0, 0, 0.68),
+    0 6px 16px -8px rgba(0, 0, 0, 0.42);
+  transition: box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease;
 }
 
 .studio-window.is-focused {
   border-color: var(--window-focus);
   box-shadow:
-    inset 0 1px 0 0 var(--glass-highlight),
-    0 0 0 1px rgba(56, 189, 248, 0.18),
-    0 28px 64px -20px rgba(0, 0, 0, 0.82),
-    0 10px 24px -10px rgba(0, 0, 0, 0.5);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px rgba(45, 212, 255, 0.16),
+    0 28px 68px -18px rgba(0, 0, 0, 0.85),
+    0 10px 24px -10px rgba(0, 0, 0, 0.55);
 }
 
 .light .studio-window {
-  box-shadow: inset 0 1px 0 0 var(--glass-highlight), 0 0 0 0.5px rgba(15, 23, 42, 0.14), 0 16px 36px -18px rgba(15, 23, 42, 0.22);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-highlight),
+    0 0 0 0.5px rgba(15, 23, 42, 0.09),
+    0 18px 40px -16px rgba(15, 23, 42, 0.18),
+    0 4px 12px -6px rgba(15, 23, 42, 0.08);
 }
 
 .light .studio-window.is-focused {
   border-color: var(--window-focus);
-  box-shadow: inset 0 1px 0 0 var(--glass-highlight), 0 0 0 1px rgba(37, 99, 235, 0.15), 0 24px 52px -18px rgba(15, 23, 42, 0.28);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.98),
+    0 0 0 1px rgba(14, 116, 144, 0.14),
+    0 26px 56px -16px rgba(15, 23, 42, 0.22),
+    0 8px 18px -8px rgba(15, 23, 42, 0.1);
 }
 
 .studio-window-header {
   background: var(--window-header);
-  border-color: rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
 }
 
 .light .studio-window-header {
-  border-color: rgba(15, 23, 42, 0.1) !important;
+  border-color: rgba(15, 23, 42, 0.09) !important;
 }
 
 .studio-window:not(.is-focused) .studio-window-header h2 {
@@ -758,8 +990,8 @@
 /* Menu bar + floating dock */
 .menu-bar {
   background: rgba(11, 14, 22, 0.96);
-  backdrop-filter: blur(12px) saturate(140%);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
@@ -770,8 +1002,8 @@
 
 .dock-shelf {
   background: rgba(15, 19, 30, 0.95);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14), 0 20px 50px -16px rgba(0, 0, 0, 0.78);
 }
@@ -868,8 +1100,15 @@
 }
 
 /* Embedded panels: their old outer chrome would double up inside a window. */
+.window-body {
+  min-width: 0;
+}
+
 .window-body>div:first-child {
   border-right-width: 0;
+  min-height: 0;
+  min-width: 0;
+  flex: 1 1 0%;
 }
 
 /* Light mode: neon accent text is tuned for dark surfaces; swap to deeper, high-contrast shades. */
@@ -1004,8 +1243,8 @@
    --control-h = single-line controls (buttons, inputs, selects, pills)
    --toolbar-h = panel/window header rows                                                     */
 :root {
-  --control-h: 28px;
-  --toolbar-h: 40px;
+  --control-h: 34px;
+  --toolbar-h: 46px;
 }
 
 /* Every window-body header uses this row, so all panels start their content on the same line. */
@@ -1013,9 +1252,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px 10px;
   min-height: var(--toolbar-h);
-  padding: 6px 10px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--studio-border);
   flex-shrink: 0;
 }
@@ -1023,8 +1262,8 @@
 @media (min-width: 768px) {
   .studio-toolbar {
     flex-wrap: nowrap;
-    gap: 8px;
-    padding: 6px 12px;
+    gap: 10px;
+    padding: 8px 14px;
   }
 }
 

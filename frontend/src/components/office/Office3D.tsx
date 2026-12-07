@@ -937,9 +937,9 @@ function Stat({ value, of, label, color, isDark }: { value: number; of: number; 
 
 function EmptyOffice({ isDark }: { isDark: boolean }) {
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
       <div
-        className={`pointer-events-auto max-w-xs rounded-2xl border p-5 text-center shadow-2xl backdrop-blur-md ${isDark
+        className={`pointer-events-auto w-full max-w-xs rounded-2xl border p-5 text-center shadow-2xl backdrop-blur-md ${isDark
           ? 'border-white/10 bg-slate-950/92 text-white'
           : 'border-stone-300/90 bg-white/94 text-slate-900'
           }`}
@@ -979,7 +979,7 @@ function LiveDeliverablesOverlay({ isDark }: { isDark: boolean }) {
   };
 
   return (
-    <div className="pointer-events-none absolute left-2.5 right-2.5 bottom-[68px] sm:left-auto sm:right-3 sm:bottom-14 z-20 flex sm:w-[272px] flex-col gap-2">
+    <div className="pointer-events-none absolute left-2.5 right-2.5 bottom-[76px] sm:left-auto sm:right-3 sm:bottom-16 z-20 flex max-w-[calc(100%-20px)] sm:w-[272px] flex-col gap-2">
       {deliverables.map((item) => (
         <div
           key={item.id}
