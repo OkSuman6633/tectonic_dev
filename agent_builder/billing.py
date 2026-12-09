@@ -148,9 +148,9 @@ def get_plan_pricing() -> dict[str, dict[str, Any]]:
         "starter": {
             "plan_id": "starter",
             "currency": "INR",
-            "supported_currencies": ["INR"],
+            "supported_currencies": ["INR", "USD"],
             "trial_days": 7,
-            "verification_fee_cents": 100,  # Rs 1 (100 paise) refundable verification charge
+            "verification_fee_cents": 100,  # 1 INR / 1 USD refundable tokenization verification
             "monthly_cents": 100,
             "annual_cents": 100,
             "inr_monthly_cents": 100,
@@ -159,7 +159,7 @@ def get_plan_pricing() -> dict[str, dict[str, Any]]:
             "annual_display": "₹0 / 7 days",
             "inr_monthly_display": "₹0 / 7 days",
             "inr_annual_display": "₹0 / 7 days",
-            "verification_display": "₹1 verification",
+            "verification_display": "1 unit verify (refunded)",
             "billing_supported": True,
             "contact_sales": False,
         },
@@ -353,6 +353,38 @@ def webhook_secret() -> str:
     ).strip()
 
 
+def redirect_live_to_demo() -> bool:
+    """When Razorpay merchant keys aren't set yet, redirect Live checkout attempts to Demo cleanly."""
+    override = (os.getenv("TECTONIC_REDIRECT_LIVE_TO_DEMO") or "").strip().lower()
+    if override in ("0", "false", "no", "off"):
+        return False
+    if override in ("1", "true", "yes", "on"):
+        return True
+    return not is_production_env()
+
+
+def tax_rate_for_currency(currency: str) -> tuple[float, str]:
+    cur = (currency or "USD").upper()
+    if cur == "INR":
+        raw = os.getenv("TECTONIC_INR_TAX_RATE") or "0.18"
+        try:
+            rate = max(0.0, min(0.5, float(raw)))
+        except ValueError:
+            rate = 0.18
+        pct = round(rate * 100, 2)
+        return rate, f"GST ({int(pct) if pct == int(pct) else pct}%)"
+    raw = os.getenv("TECTONIC_USD_TAX_RATE") or "0.10"
+    try:
+        rate = max(0.0, min(0.5, float(raw)))
+    except ValueError:
+        rate = 0.10
+    pct = round(rate * 100, 2)
+    return rate, f"Sales Tax ({int(pct) if pct == int(pct) else pct}%)"
+
+
+_TIER_RANK: dict[str, int] = {"starter": 0, "pro": 1, "business": 2, "enterprise": 3}
+
+
 def reject_raw_card_fields(payload: dict[str, Any]) -> None:
     """Enforce PCI-SAQ-A zero-PAN invariant: reject raw card numbers, CVV, or UPI PIN on the API boundary."""
     for k, v in payload.items():
@@ -419,7 +451,9 @@ def get_billing_config() -> dict[str, Any]:
     return {
         "default_mode": default_billing_mode(),
         "allow_mode_switch": allow_mode_switch(),
+        "redirect_live_to_demo": redirect_live_to_demo(),
         "psp_provider": provider,
+        "gateway_name": "Razorpay" if provider == "razorpay" else provider.title(),
         "psp_configured": psp_configured(),
         "razorpay_key_id": rzp_id if provider == "razorpay" else "",
         "razorpay_mode": ("live" if rzp_id.startswith("rzp_live_") else "test") if rzp_id else "unconfigured",
@@ -431,6 +465,10 @@ def get_billing_config() -> dict[str, Any]:
         ),
         "webhook_secret_configured": bool(webhook_secret()),
         "pci_scope": "SAQ-A (Zero-PAN backend; Razorpay Standard Checkout + masked metadata only)",
+        "tax_rates": {
+            "INR": {"rate": tax_rate_for_currency("INR")[0], "label": tax_rate_for_currency("INR")[1]},
+            "USD": {"rate": tax_rate_for_currency("USD")[0], "label": tax_rate_for_currency("USD")[1]},
+        },
         "payment_methods": PAYMENT_METHODS,
         "netbanking_banks": NETBANKING_BANKS,
         "wallet_providers": WALLET_PROVIDERS,
@@ -591,41 +629,231 @@ def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
 
 
 def _resolve_amount_and_currency(req: CheckoutRequest, pricing: dict[str, Any]) -> tuple[int, str, int]:
-    """Compute authoritative minor-unit amount, currency, and duration_days."""
-    if req.plan_id == "starter":
-        return int(pricing["verification_fee_cents"]), "INR", int(pricing.get("trial_days") or 7)
+    """Compute authoritative minor-unit total amount (including discount, proration, tax), currency, and duration."""
+    quote = calculate_checkout_quote(
+        user_id=req.user_id,
+        plan_id=req.plan_id,
+        billing_cycle=req.billing_cycle,
+        currency=req.requested_currency or ("INR" if req.payment_method in INR_ONLY_METHODS else ""),
+        payment_method=req.payment_method,
+        auto_renew=req.auto_renew,
+    )
+    return int(quote["total_cents"]), str(quote["currency"]), int(quote["duration_days"])
 
-    duration_days = 365 if req.billing_cycle == "annual" else 30
-    currency = req.requested_currency
-    if not currency:
-        if req.payment_method in INR_ONLY_METHODS:
-            currency = "INR"
-        else:
-            currency = str(pricing.get("currency") or "USD").upper()
 
-    if req.payment_method in INR_ONLY_METHODS and currency != "INR":
+def calculate_checkout_quote(
+    *,
+    user_id: str | None,
+    plan_id: str,
+    billing_cycle: str = "monthly",
+    currency: str = "",
+    payment_method: str = "card",
+    auto_renew: bool = True,
+) -> dict[str, Any]:
+    """Server-authoritative pricing calculation: annual 20% discount, proration credit, tax & renewal date."""
+    pid = (plan_id or "").strip().lower()
+    pricing = get_plan_pricing().get(pid)
+    if not pricing or not pricing.get("billing_supported"):
+        raise BillingError("INVALID_PLAN", f"Plan '{pid}' does not support checkout calculation.", 400)
+
+    cycle = (billing_cycle or "monthly").strip().lower()
+    if pid == "starter":
+        cycle = "trial_7d"
+    elif cycle not in ("monthly", "annual"):
+        cycle = "monthly"
+
+    cur = (currency or "").strip().upper()
+    if not cur:
+        cur = "INR" if (payment_method in INR_ONLY_METHODS or pid == "starter") else str(pricing.get("currency") or "USD").upper()
+    if cur not in ("USD", "INR"):
+        cur = "USD"
+    if payment_method in INR_ONLY_METHODS and cur != "INR":
         raise BillingError(
             "INR_REQUIRED_FOR_METHOD",
-            f"Payment method '{req.payment_method}' supports INR only. Switch currency to INR or choose Cards.",
+            f"Payment method '{payment_method}' supports INR only. Switch currency to INR or choose Cards.",
             400,
         )
 
-    if currency == "INR":
-        amount = int(pricing["inr_annual_cents"] if req.billing_cycle == "annual" else pricing["inr_monthly_cents"])
+    now = time.time()
+    if pid == "starter":
+        duration_days = int(pricing.get("trial_days") or 7)
+        trial_ends_at = now + duration_days * 86400
+        return {
+            "plan_id": "starter",
+            "billing_cycle": "trial_7d",
+            "currency": cur,
+            "duration_days": duration_days,
+            "change_type": "trial_verification",
+            "previous_plan_id": None,
+            "base_cents": 0,
+            "annual_discount_cents": 0,
+            "annual_discount_pct": 0,
+            "plan_subtotal_cents": 0,
+            "proration_credit_cents": 0,
+            "credit_remaining_cents": 0,
+            "taxable_subtotal_cents": 0,
+            "tax_rate_pct": 0.0,
+            "tax_label": "Verification Hold (0% Tax)",
+            "tax_cents": 0,
+            "verification_fee_cents": 100,
+            "total_cents": 100,
+            "refunded_cents": 100,
+            "refund_status": "refunded",
+            "refund_note": f"{'₹1' if cur == 'INR' else '$1'} card tokenization charge — auto-refunded after verification.",
+            "auto_renew": bool(auto_renew),
+            "period_start": now,
+            "next_renewal_at": trial_ends_at,
+        }
+
+    duration_days = 365 if cycle == "annual" else 30
+    monthly_rate = int(pricing["inr_monthly_cents"] if cur == "INR" else pricing["monthly_cents"])
+    annual_rate = int(pricing["inr_annual_cents"] if cur == "INR" else pricing["annual_cents"])
+
+    if cycle == "annual":
+        base_cents = monthly_rate * 12
+        plan_subtotal_cents = annual_rate
+        annual_discount_cents = max(0, base_cents - plan_subtotal_cents)
+        annual_discount_pct = round((annual_discount_cents / base_cents) * 100) if base_cents > 0 else 20
     else:
-        amount = int(pricing["annual_cents"] if req.billing_cycle == "annual" else pricing["monthly_cents"])
-    return amount, currency, duration_days
+        base_cents = monthly_rate
+        plan_subtotal_cents = monthly_rate
+        annual_discount_cents = 0
+        annual_discount_pct = 0
+
+    change_type = "new"
+    previous_plan_id: str | None = None
+    proration_credit_cents = 0
+    credit_remaining_cents = 0
+
+    if user_id:
+        from .db import SubscriptionRepository
+
+        sub = SubscriptionRepository.get_by_user_id(user_id)
+        if sub:
+            previous_plan_id = str(sub.get("plan_id") or "").lower() or None
+            if previous_plan_id == "starter":
+                change_type = "trial_upgrade"
+            elif previous_plan_id in ("pro", "business"):
+                old_rank = _TIER_RANK.get(previous_plan_id, 0)
+                new_rank = _TIER_RANK.get(pid, 0)
+                if new_rank > old_rank:
+                    change_type = "upgrade"
+                elif new_rank < old_rank:
+                    change_type = "downgrade"
+                else:
+                    change_type = "renewal"
+
+                # Prorate unused remaining period value on active paid plan switches (upgrade or downgrade)
+                sub_expires = float(sub.get("expires_at") or 0)
+                sub_started = float(sub.get("started_at") or now)
+                if sub.get("status") == "active" and sub_expires > now and change_type in ("upgrade", "downgrade"):
+                    total_period = max(86400.0, sub_expires - sub_started)
+                    remaining_ratio = max(0.0, min(1.0, (sub_expires - now) / total_period))
+                    prev_pricing = get_plan_pricing().get(previous_plan_id, {})
+                    prev_cycle = str(sub.get("billing_cycle") or "monthly").lower()
+                    if cur == "INR":
+                        prev_value = int(
+                            prev_pricing.get("inr_annual_cents" if prev_cycle == "annual" else "inr_monthly_cents", 0)
+                        )
+                    else:
+                        prev_value = int(
+                            prev_pricing.get("annual_cents" if prev_cycle == "annual" else "monthly_cents", 0)
+                        )
+                    unused_credit = int(round(prev_value * remaining_ratio))
+                    proration_credit_cents = min(plan_subtotal_cents, unused_credit)
+                    credit_remaining_cents = max(0, unused_credit - proration_credit_cents)
+
+    taxable_subtotal_cents = max(0, plan_subtotal_cents - proration_credit_cents)
+    tax_rate, tax_label = tax_rate_for_currency(cur)
+    tax_cents = int(round(taxable_subtotal_cents * tax_rate))
+    total_cents = taxable_subtotal_cents + tax_cents
+
+    return {
+        "plan_id": pid,
+        "billing_cycle": cycle,
+        "currency": cur,
+        "duration_days": duration_days,
+        "change_type": change_type,
+        "previous_plan_id": previous_plan_id,
+        "base_cents": base_cents,
+        "annual_discount_cents": annual_discount_cents,
+        "annual_discount_pct": annual_discount_pct,
+        "plan_subtotal_cents": plan_subtotal_cents,
+        "proration_credit_cents": proration_credit_cents,
+        "credit_remaining_cents": credit_remaining_cents,
+        "taxable_subtotal_cents": taxable_subtotal_cents,
+        "tax_rate_pct": round(tax_rate * 100, 2),
+        "tax_label": tax_label,
+        "tax_cents": tax_cents,
+        "verification_fee_cents": 0,
+        "total_cents": total_cents,
+        "refunded_cents": 0,
+        "refund_status": None,
+        "refund_note": None,
+        "auto_renew": bool(auto_renew),
+        "period_start": now,
+        "next_renewal_at": now + duration_days * 86400,
+    }
+
+
+def _enrich_method_details_with_quote(
+    base_details: dict[str, Any],
+    quote: dict[str, Any],
+    *,
+    gateway_label: str,
+    user_id: str,
+    customer_name: str = "",
+    customer_email: str = "",
+) -> dict[str, Any]:
+    """Embed itemized tax, discount, proration, refund & renewal breakdown onto transaction metadata."""
+    merged = dict(base_details or {})
+    merged["invoice"] = {
+        "base_cents": quote["base_cents"],
+        "annual_discount_cents": quote["annual_discount_cents"],
+        "annual_discount_pct": quote["annual_discount_pct"],
+        "plan_subtotal_cents": quote["plan_subtotal_cents"],
+        "proration_credit_cents": quote["proration_credit_cents"],
+        "credit_remaining_cents": quote["credit_remaining_cents"],
+        "taxable_subtotal_cents": quote["taxable_subtotal_cents"],
+        "tax_rate_pct": quote["tax_rate_pct"],
+        "tax_label": quote["tax_label"],
+        "tax_cents": quote["tax_cents"],
+        "verification_fee_cents": quote["verification_fee_cents"],
+        "total_cents": quote["total_cents"],
+        "refunded_cents": quote["refunded_cents"],
+        "refund_status": quote["refund_status"],
+        "refund_note": quote["refund_note"],
+        "change_type": quote["change_type"],
+        "previous_plan_id": quote["previous_plan_id"],
+        "auto_renew": quote["auto_renew"],
+        "period_start": quote["period_start"],
+        "next_renewal_at": quote["next_renewal_at"],
+        "gateway_label": gateway_label,
+        "customer_name": customer_name or "Tectonic Subscriber",
+        "customer_email": customer_email or "",
+        "user_id": user_id,
+    }
+    return merged
 
 
 def process_checkout(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Execute Demo multi-method checkout or create a Live Razorpay/PSP checkout session."""
+    """Execute Demo multi-method checkout or create a Live Razorpay checkout session."""
     req = _parse_checkout(user_id, body)
-    pricing = get_plan_pricing()[req.plan_id]
-    amount_cents, currency, duration_days = _resolve_amount_and_currency(req, pricing)
+    quote = calculate_checkout_quote(
+        user_id=user_id,
+        plan_id=req.plan_id,
+        billing_cycle=req.billing_cycle,
+        currency=req.requested_currency or ("INR" if req.payment_method in INR_ONLY_METHODS else ""),
+        payment_method=req.payment_method,
+        auto_renew=req.auto_renew,
+    )
+    amount_cents = int(quote["total_cents"])
+    currency = str(quote["currency"])
+    duration_days = int(quote["duration_days"])
 
     if req.mode == "live":
-        return _process_live_checkout(req, amount_cents, currency)
-    return _process_demo_checkout(req, amount_cents, currency, duration_days)
+        return _process_live_checkout(req, amount_cents, currency, quote=quote)
+    return _process_demo_checkout(req, amount_cents, currency, duration_days, quote=quote)
 
 
 def _demo_method_descriptor(req: CheckoutRequest, amount_cents: int, currency: str) -> dict[str, Any]:
@@ -769,11 +997,34 @@ def _demo_method_descriptor(req: CheckoutRequest, amount_cents: int, currency: s
     raise BillingError("INVALID_PAYMENT_METHOD", f"Unsupported demo method '{method}'.", 400)
 
 
-def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: str, duration_days: int) -> dict[str, Any]:
+def _process_demo_checkout(
+    req: CheckoutRequest,
+    amount_cents: int,
+    currency: str,
+    duration_days: int,
+    quote: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     tx_id = f"tx_demo_{uuid.uuid4().hex[:12]}"
     invoice = _invoice_number("demo")
     desc = _demo_method_descriptor(req, amount_cents, currency)
     outcome = desc["outcome"]
+    if quote is None:
+        quote = calculate_checkout_quote(
+            user_id=req.user_id,
+            plan_id=req.plan_id,
+            billing_cycle=req.billing_cycle,
+            currency=currency,
+            payment_method=req.payment_method,
+            auto_renew=req.auto_renew,
+        )
+    enriched_details = _enrich_method_details_with_quote(
+        desc["details"],
+        quote,
+        gateway_label="Razorpay Demo Simulator",
+        user_id=req.user_id,
+        customer_name=req.cardholder_name or "Demo Subscriber",
+        customer_email=req.customer_email,
+    )
 
     if outcome == "declined":
         tx = BillingRepository.create_transaction(
@@ -840,7 +1091,7 @@ def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: st
             card_brand=desc["brand"],
             card_last4=desc["last4"],
             payment_method_type=req.payment_method,
-            method_details=desc["details"],
+            method_details=enriched_details,
             psp_session_id=f"3ds_{tx_id}",
         )
         return {
@@ -869,10 +1120,17 @@ def _process_demo_checkout(req: CheckoutRequest, amount_cents: int, currency: st
         card_brand=desc["brand"],
         card_last4=desc["last4"],
         payment_method_type=req.payment_method,
-        method_details=desc["details"],
+        method_details=enriched_details,
         psp_session_id=f"sim_{tx_id}",
     )
-    entitlements.activate_paid_subscription(req.user_id, req.plan_id, duration_days=duration_days)
+    entitlements.activate_paid_subscription(
+        req.user_id,
+        req.plan_id,
+        duration_days=duration_days,
+        auto_renew=req.auto_renew,
+        billing_cycle=req.billing_cycle,
+        currency=currency,
+    )
     _audit_billing_event(
         "BILLING_DEMO_SUCCEEDED",
         req.user_id,
@@ -918,7 +1176,15 @@ def confirm_demo_3ds(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     duration_days = 7 if tx["plan_id"] == "starter" else (365 if tx["billing_cycle"] == "annual" else 30)
     updated, newly_completed = BillingRepository.complete_transaction_once(tx_id)
     if newly_completed:
-        entitlements.activate_paid_subscription(user_id, tx["plan_id"], duration_days=duration_days)
+        tx_inv = (updated.get("method_details") or {}).get("invoice") if updated else None
+        entitlements.activate_paid_subscription(
+            user_id,
+            tx["plan_id"],
+            duration_days=duration_days,
+            auto_renew=bool(tx_inv.get("auto_renew", True)) if isinstance(tx_inv, dict) else True,
+            billing_cycle=tx.get("billing_cycle"),
+            currency=tx.get("currency"),
+        )
     _audit_billing_event("BILLING_DEMO_3DS_SUCCEEDED", user_id, {"plan_id": tx["plan_id"], "tx_id": tx_id})
     return {
         "status": "succeeded",
@@ -1129,6 +1395,8 @@ def _complete_razorpay_payment_record(
 
     meta = _extract_razorpay_payment_metadata(payment)
     pm_id = f"pm_rzp_{uuid.uuid4().hex[:10]}"
+    existing_details = dict(tx.get("method_details") or {})
+    merged_tx_details = {**existing_details, **meta["details"]}
 
     # Atomically claim completion first so concurrent /verify and /webhook never double-activate.
     updated_tx, newly_completed = BillingRepository.complete_transaction_once(
@@ -1140,7 +1408,7 @@ def _complete_razorpay_payment_record(
         psp_order_id=order_id or tx.get("psp_order_id"),
         psp_payment_id=payment_id or tx.get("psp_payment_id"),
         psp_subscription_id=subscription_id or tx.get("psp_subscription_id"),
-        method_details=meta["details"],
+        method_details=merged_tx_details,
     )
 
     pm = None
@@ -1161,7 +1429,15 @@ def _complete_razorpay_payment_record(
             details=meta["details"],
         )
         duration_days = 7 if tx["plan_id"] == "starter" else (365 if tx["billing_cycle"] == "annual" else 30)
-        entitlements.activate_paid_subscription(tx["user_id"], tx["plan_id"], duration_days=duration_days)
+        inv = merged_tx_details.get("invoice") if isinstance(merged_tx_details.get("invoice"), dict) else {}
+        entitlements.activate_paid_subscription(
+            tx["user_id"],
+            tx["plan_id"],
+            duration_days=duration_days,
+            auto_renew=bool(inv.get("auto_renew", True)),
+            billing_cycle=tx.get("billing_cycle"),
+            currency=tx.get("currency"),
+        )
         _audit_billing_event(
             f"BILLING_RAZORPAY_{source.upper()}_ACTIVATED",
             tx["user_id"],
@@ -1187,26 +1463,32 @@ def _complete_razorpay_payment_record(
     }
 
 
-def _process_live_checkout(req: CheckoutRequest, amount_cents: int, currency: str) -> dict[str, Any]:
-    """Create a pending server-authoritative Razorpay (or Stripe) checkout session (PCI-SAQ-A)."""
+def _process_live_checkout(
+    req: CheckoutRequest,
+    amount_cents: int,
+    currency: str,
+    quote: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a pending server-authoritative Razorpay checkout session (or redirect to Demo if keys absent)."""
     provider = psp_provider_name()
     tx_id = f"tx_live_{uuid.uuid4().hex[:12]}"
     invoice = _invoice_number("live")
 
     if not psp_configured():
         session_id = f"cs_{provider}_{uuid.uuid4().hex[:14]}"
-        required_keys = (
-            "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET"
-            if provider == "razorpay"
-            else "STRIPE_SECRET_KEY / TECTONIC_PSP_SECRET_KEY + webhook secret"
-        )
+        required_keys = "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET"
+        should_redirect = redirect_live_to_demo()
         return {
-            "status": "psp_unconfigured",
+            "status": "redirect_demo" if should_redirect else "psp_unconfigured",
+            "redirect_to_demo": should_redirect,
             "mode": "live",
             "provider": provider,
+            "quote": quote,
             "message": (
-                f"Live {provider.title()} Gateway requires server PSP keys ({required_keys}) before collecting real payments. "
-                "Switch to Demo Simulator for your presentation, or add Razorpay Test/Live keys in .env."
+                "Razorpay API keys are not configured yet — redirecting payment authorization to Demo Simulator "
+                "(tax, proration, tokenization refund & invoice are computed live)."
+                if should_redirect
+                else f"Razorpay Gateway requires server keys ({required_keys}) before collecting real payments."
             ),
             "checkout_session_preview": {
                 "session_id": session_id,
@@ -1216,13 +1498,13 @@ def _process_live_checkout(req: CheckoutRequest, amount_cents: int, currency: st
                 "amount_cents": amount_cents,
                 "currency": currency,
                 "metadata": {"tx_id": tx_id, "user_id": req.user_id, "plan_id": req.plan_id},
-                "verify_endpoint": "/api/billing/razorpay/verify" if provider == "razorpay" else "/api/billing/webhook",
-                "webhook_activation": "/api/billing/webhook (HMAC-SHA256 verified)",
+                "verify_endpoint": "/api/billing/razorpay/verify",
+                "webhook_activation": "/api/billing/webhook (X-Razorpay-Signature verified)",
             },
         }
 
     if provider == "razorpay":
-        return _create_razorpay_checkout_session(req, tx_id, invoice, amount_cents, currency)
+        return _create_razorpay_checkout_session(req, tx_id, invoice, amount_cents, currency, quote=quote)
 
     # Generic / Stripe-compatible pending session
     session_id = f"cs_{provider}_{uuid.uuid4().hex[:14]}"
@@ -1259,6 +1541,7 @@ def _create_razorpay_checkout_session(
     invoice: str,
     amount_cents: int,
     currency: str,
+    quote: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from .db import UserRepository
 
@@ -1308,6 +1591,24 @@ def _create_razorpay_checkout_session(
             raise BillingError("RAZORPAY_ORDER_ERROR", "Razorpay did not return an order id.", 502)
         session_id = rzp_order_id
 
+    if quote is None:
+        quote = calculate_checkout_quote(
+            user_id=req.user_id,
+            plan_id=req.plan_id,
+            billing_cycle=req.billing_cycle,
+            currency=currency,
+            payment_method=req.payment_method,
+            auto_renew=req.auto_renew,
+        )
+    rzp_details = _enrich_method_details_with_quote(
+        {"preferred_method": req.payment_method, "auto_renew": bool(rzp_sub_id or req.auto_renew)},
+        quote,
+        gateway_label="Razorpay Standard Checkout",
+        user_id=req.user_id,
+        customer_name=req.cardholder_name or str(user.get("username") or "Tectonic User"),
+        customer_email=req.customer_email or str(user.get("email") or ""),
+    )
+
     tx = BillingRepository.create_transaction(
         tx_id=tx_id,
         user_id=req.user_id,
@@ -1325,7 +1626,7 @@ def _create_razorpay_checkout_session(
         psp_session_id=session_id,
         psp_order_id=rzp_order_id,
         psp_subscription_id=rzp_sub_id,
-        method_details={"preferred_method": req.payment_method, "auto_renew": bool(rzp_sub_id)},
+        method_details=rzp_details,
     )
     _audit_billing_event(
         "BILLING_RAZORPAY_ORDER_CREATED",
@@ -1700,3 +2001,58 @@ def handle_webhook(raw_body: bytes, sig_header: str | None, event_id_header: str
         )
 
     return {"received": True, "duplicate": False, "event_id": event_id}
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def toggle_auto_renew(user_id: str, auto_renew: bool) -> dict[str, Any]:
+    from .db import SubscriptionRepository
+
+    sub = SubscriptionRepository.set_auto_renew(user_id, bool(auto_renew))
+    _audit_billing_event("BILLING_AUTO_RENEW_TOGGLED", user_id, {"auto_renew": bool(auto_renew)})
+    return {
+        "auto_renew": bool(sub.get("auto_renew", 1)) if sub else bool(auto_renew),
+        "plan_status": entitlements.plan_status(user_id),
+    }
+
+
+def submit_enterprise_inquiry(user_id: str | None, body: dict[str, Any]) -> dict[str, Any]:
+    """Validate and persist an Enterprise Contact Sales request in SQLite."""
+    full_name = str(body.get("full_name") or "").strip()[:120]
+    work_email = str(body.get("work_email") or "").strip()[:160]
+    company_name = str(body.get("company_name") or "").strip()[:160]
+    phone = str(body.get("phone") or "").strip()[:40]
+    team_size = str(body.get("team_size") or "").strip()[:40]
+    notes = str(body.get("notes") or "").strip()[:1000]
+
+    if len(full_name) < 2:
+        raise BillingError("INVALID_NAME", "Please enter your full name.", 400)
+    if not _EMAIL_RE.match(work_email):
+        raise BillingError("INVALID_EMAIL", "Please enter a valid work email address.", 400)
+    if len(company_name) < 2:
+        raise BillingError("INVALID_COMPANY", "Please enter your company or organization name.", 400)
+
+    inquiry_id = f"inq_{uuid.uuid4().hex[:12]}"
+    record = BillingRepository.create_enterprise_inquiry(
+        inquiry_id=inquiry_id,
+        user_id=user_id,
+        full_name=full_name,
+        work_email=work_email,
+        company_name=company_name,
+        phone=phone,
+        team_size=team_size,
+        notes=notes,
+    )
+    if user_id:
+        _audit_billing_event(
+            "BILLING_ENTERPRISE_INQUIRY",
+            user_id,
+            {"inquiry_id": inquiry_id, "company_name": company_name, "team_size": team_size},
+        )
+    return {
+        "status": "submitted",
+        "inquiry": record,
+        "message": "Your request has been submitted. Someone from our team will reach out to you within 48 hours.",
+    }
+

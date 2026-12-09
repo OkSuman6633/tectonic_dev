@@ -55,6 +55,9 @@ export interface PlanStatus {
   plan_started_at?: number;
   plan_expires_at?: number;
   is_expired?: boolean;
+  auto_renew?: boolean;
+  billing_cycle?: BillingCycle;
+  billing_currency?: CurrencyCode;
   billing_verified?: boolean;
   requires_onboarding_checkout?: boolean;
 }
@@ -255,16 +258,85 @@ export interface PlanPriceSpec {
   contact_sales: boolean;
 }
 
+export interface InvoiceBreakdown {
+  base_cents: number;
+  annual_discount_cents: number;
+  annual_discount_pct: number;
+  plan_subtotal_cents: number;
+  proration_credit_cents: number;
+  credit_remaining_cents: number;
+  taxable_subtotal_cents: number;
+  tax_rate_pct: number;
+  tax_label: string;
+  tax_cents: number;
+  verification_fee_cents: number;
+  total_cents: number;
+  refunded_cents: number;
+  refund_status?: string | null;
+  refund_note?: string | null;
+  change_type?: string;
+  previous_plan_id?: string | null;
+  auto_renew?: boolean;
+  period_start?: number;
+  next_renewal_at?: number;
+  gateway_label?: string;
+  customer_name?: string;
+  customer_email?: string;
+  user_id?: string;
+}
+
+export interface CheckoutQuote {
+  plan_id: string;
+  billing_cycle: BillingCycle;
+  currency: CurrencyCode;
+  duration_days: number;
+  change_type: 'new' | 'trial_verification' | 'trial_upgrade' | 'upgrade' | 'downgrade' | 'renewal';
+  previous_plan_id?: string | null;
+  base_cents: number;
+  annual_discount_cents: number;
+  annual_discount_pct: number;
+  plan_subtotal_cents: number;
+  proration_credit_cents: number;
+  credit_remaining_cents: number;
+  taxable_subtotal_cents: number;
+  tax_rate_pct: number;
+  tax_label: string;
+  tax_cents: number;
+  verification_fee_cents: number;
+  total_cents: number;
+  refunded_cents: number;
+  refund_status?: string | null;
+  refund_note?: string | null;
+  auto_renew: boolean;
+  period_start: number;
+  next_renewal_at: number;
+}
+
+export interface EnterpriseInquiry {
+  id: string;
+  full_name: string;
+  work_email: string;
+  company_name: string;
+  phone: string;
+  team_size: string;
+  notes: string;
+  status: string;
+  created_at: number;
+}
+
 export interface BillingConfig {
   default_mode: BillingMode;
   allow_mode_switch: boolean;
+  redirect_live_to_demo?: boolean;
   psp_provider: string;
+  gateway_name?: string;
   psp_configured: boolean;
   razorpay_key_id?: string;
   razorpay_mode?: 'test' | 'live' | 'unconfigured';
   razorpay_subscriptions_configured?: boolean;
   webhook_secret_configured: boolean;
   pci_scope: string;
+  tax_rates?: Record<CurrencyCode, { rate: number; label: string }>;
   payment_methods?: PaymentMethodSpec[];
   netbanking_banks?: BankSpec[];
   wallet_providers?: WalletSpec[];
@@ -337,7 +409,8 @@ export interface RazorpayCheckoutPayload {
 }
 
 export interface CheckoutResponse {
-  status: 'succeeded' | 'requires_action' | 'declined' | 'pending' | 'psp_unconfigured';
+  status: 'succeeded' | 'requires_action' | 'declined' | 'pending' | 'psp_unconfigured' | 'redirect_demo';
+  redirect_to_demo?: boolean;
   mode: BillingMode;
   provider?: string;
   payment_method_type?: PaymentMethodId;
@@ -348,6 +421,7 @@ export interface CheckoutResponse {
   tx_id?: string;
   already_processed?: boolean;
   message?: string;
+  quote?: CheckoutQuote;
   razorpay?: RazorpayCheckoutPayload;
   transaction?: BillingTransaction;
   payment_method?: SavedPaymentMethod;
@@ -643,6 +717,72 @@ export async function getBillingTransaction(
 }
 
 let razorpayScriptPromise: Promise<void> | null = null;
+
+export function fmtDateShort(epochSec?: number | null): string {
+  if (!epochSec || !Number.isFinite(epochSec)) return '—';
+  return new Date(epochSec * 1000).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+export async function getBillingPreview(params: {
+  plan_id: string;
+  billing_cycle: BillingCycle;
+  currency: CurrencyCode;
+  payment_method?: PaymentMethodId;
+  auto_renew?: boolean;
+}): Promise<CheckoutQuote | null> {
+  try {
+    const q = new URLSearchParams({
+      plan_id: params.plan_id,
+      billing_cycle: params.billing_cycle,
+      currency: params.currency,
+      payment_method: params.payment_method || 'card',
+      auto_renew: String(params.auto_renew ?? true),
+    });
+    const res = await fetch(`/api/billing/preview?${q.toString()}`);
+    return res.ok ? ((await res.json()) as CheckoutQuote) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function toggleAutoRenew(
+  autoRenew: boolean,
+): Promise<{ auto_renew: boolean; plan_status: PlanStatus }> {
+  const res = await fetch('/api/billing/auto-renew', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auto_renew: autoRenew }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(extractBillingError(data, `Could not update auto-renewal (${res.status})`));
+  }
+  return data;
+}
+
+export async function submitEnterpriseInquiry(body: {
+  full_name: string;
+  work_email: string;
+  company_name: string;
+  phone?: string;
+  team_size?: string;
+  notes?: string;
+}): Promise<{ status: string; inquiry: EnterpriseInquiry; message: string }> {
+  const res = await fetch('/api/billing/enterprise-inquiry', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(extractBillingError(data, `Could not submit inquiry (${res.status})`));
+  }
+  return data;
+}
 
 export function loadRazorpayCheckoutScript(): Promise<void> {
   if (typeof window === 'undefined') {

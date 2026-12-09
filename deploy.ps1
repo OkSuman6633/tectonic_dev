@@ -102,6 +102,33 @@ if (-not $apifySecretExists) {
     Write-Host "  Secret 'apify-token' exists." -ForegroundColor Green
 }
 
+# Email OTP SMTP secrets (Gmail App Password)
+function Ensure-EnvSecret($SecretName, $EnvVarName, $PromptLabel) {
+    $exists = gcloud secrets describe $SecretName --format="value(name)" 2>$null
+    if (-not $exists) {
+        $val = [Environment]::GetEnvironmentVariable($EnvVarName)
+        if ([string]::IsNullOrWhiteSpace($val) -and (Test-Path ".env")) {
+            $match = Select-String -Path ".env" -Pattern "^$EnvVarName=(.+)$" | Select-Object -First 1
+            if ($match) { $val = $match.Matches[0].Groups[1].Value.Trim().Trim('"').Trim("'") }
+        }
+        if ([string]::IsNullOrWhiteSpace($val)) {
+            $val = Read-Host "  Enter $PromptLabel (or press Enter to skip)"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($val)) {
+            Write-Host "  Creating secret '$SecretName'..."
+            $val.Trim() | gcloud secrets create $SecretName --data-file=- 2>$null
+            return $SecretName
+        }
+        Write-Host "  Skipping '$SecretName' (not provided)." -ForegroundColor DarkYellow
+        return $null
+    }
+    Write-Host "  Secret '$SecretName' exists." -ForegroundColor Green
+    return $SecretName
+}
+
+$smtpUserSecretExists = Ensure-EnvSecret "tectonic-smtp-user" "TECTONIC_SMTP_USER" "TECTONIC_SMTP_USER (service Gmail)"
+$smtpPassSecretExists = Ensure-EnvSecret "tectonic-smtp-app-password" "TECTONIC_SMTP_APP_PASSWORD" "TECTONIC_SMTP_APP_PASSWORD (16-char Gmail App Password)"
+
 # Step 3: Grant permissions
 Write-Host "[3/5] Setting up permissions..." -ForegroundColor Yellow
 $projectNumber = (gcloud projects describe $ProjectId --format="value(projectNumber)")
@@ -111,6 +138,8 @@ $cloudBuildSa = "$projectNumber@cloudbuild.gserviceaccount.com"
 # Grant Cloud Run service account access to secrets
 $secretsToBind = @("google-api-key", "tectonic-auth-secret")
 if ($apifySecretExists) { $secretsToBind += "apify-token" }
+if ($smtpUserSecretExists) { $secretsToBind += "tectonic-smtp-user" }
+if ($smtpPassSecretExists) { $secretsToBind += "tectonic-smtp-app-password" }
 foreach ($secret in $secretsToBind) {
     gcloud secrets add-iam-policy-binding $secret `
         --member="serviceAccount:$serviceAccount" `
@@ -162,7 +191,9 @@ Write-Host ""
 Write-Host "[4/5] Building and deploying (this takes 5-15 minutes)..." -ForegroundColor Yellow
 Write-Host "  Submitting build to Cloud Build..."
 $apifySecretArg = if ($apifySecretExists) { "APIFY_TOKEN=apify-token:latest" } else { "" }
-gcloud builds submit --config=cloudbuild.yaml "--substitutions=_REGION=$Region,_SERVICE_NAME=$ServiceName,_STATE_BUCKET=$StateBucket,_APIFY_SECRET=$apifySecretArg"
+$smtpUserSecretArg = if ($smtpUserSecretExists) { "TECTONIC_SMTP_USER=tectonic-smtp-user:latest" } else { "" }
+$smtpPassSecretArg = if ($smtpPassSecretExists) { "TECTONIC_SMTP_APP_PASSWORD=tectonic-smtp-app-password:latest" } else { "" }
+gcloud builds submit --config=cloudbuild.yaml "--substitutions=_REGION=$Region,_SERVICE_NAME=$ServiceName,_STATE_BUCKET=$StateBucket,_APIFY_SECRET=$apifySecretArg,_SMTP_USER_SECRET=$smtpUserSecretArg,_SMTP_PASS_SECRET=$smtpPassSecretArg"
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host "ERROR: Build failed. Check logs above." -ForegroundColor Red

@@ -81,6 +81,14 @@ def close_connections() -> None:
 def _ensure_billing_columns(conn: sqlite3.Connection) -> None:
     """Idempotent schema migration for existing SQLite DBs."""
     migrations = {
+        "users": {
+            "email_verified": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "subscriptions": {
+            "auto_renew": "INTEGER NOT NULL DEFAULT 1",
+            "billing_cycle": "TEXT NOT NULL DEFAULT 'trial_7d'",
+            "currency": "TEXT NOT NULL DEFAULT 'INR'",
+        },
         "billing_payment_methods": {
             "method_type": "TEXT NOT NULL DEFAULT 'card'",
             "display_label": "TEXT NOT NULL DEFAULT ''",
@@ -115,6 +123,7 @@ def init_db() -> None:
                     password_hash TEXT NOT NULL,
                     salt TEXT NOT NULL DEFAULT '',
                     is_admin INTEGER NOT NULL DEFAULT 0,
+                    email_verified INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
@@ -196,6 +205,42 @@ def init_db() -> None:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_billing_tx_user ON billing_transactions(user_id, created_at DESC);")
             _ensure_billing_columns(conn)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_billing_tx_psp_session ON billing_transactions(psp_session_id);")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS email_verifications (
+                    id TEXT PRIMARY KEY,
+                    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    username TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL DEFAULT '',
+                    otp_hash TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    resend_after REAL NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    verified INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_email_verif_expires ON email_verifications(expires_at);")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS enterprise_inquiries (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    full_name TEXT NOT NULL,
+                    work_email TEXT NOT NULL,
+                    company_name TEXT NOT NULL,
+                    phone TEXT NOT NULL DEFAULT '',
+                    team_size TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'submitted',
+                    created_at REAL NOT NULL
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_enterprise_inq_created ON enterprise_inquiries(created_at DESC);")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS conversations (
@@ -385,6 +430,7 @@ class UserRepository:
         password_hash: str,
         salt: str = "",
         is_admin: bool = False,
+        email_verified: bool = False,
         created_at: float | None = None,
     ) -> dict[str, Any]:
         init_db()
@@ -395,10 +441,20 @@ class UserRepository:
             with conn:
                 conn.execute(
                     """
-                    INSERT INTO users (id, username, email, password_hash, salt, is_admin, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO users (id, username, email, password_hash, salt, is_admin, email_verified, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (user_id, username.strip(), email.strip(), password_hash, salt, 1 if is_admin else 0, created, now),
+                    (
+                        user_id,
+                        username.strip(),
+                        email.strip(),
+                        password_hash,
+                        salt,
+                        1 if is_admin else 0,
+                        1 if email_verified else 0,
+                        created,
+                        now,
+                    ),
                 )
         user = UserRepository.get_by_id(user_id)
         if user is None:
@@ -560,6 +616,9 @@ class SubscriptionRepository:
         plan_id: str,
         duration_days: int = STANDARD_PLAN_DAYS,
         status: str = "active",
+        auto_renew: bool = True,
+        billing_cycle: str | None = None,
+        currency: str | None = None,
     ) -> dict[str, Any]:
         """Activate a subscription plan after verified (or demo-approved) billing checkout."""
         init_db()
@@ -573,6 +632,8 @@ class SubscriptionRepository:
 
         target_plan = plan_id.strip().lower()
         effective_days = SubscriptionRepository.STARTER_TRIAL_DAYS if target_plan == "starter" else max(1, int(duration_days))
+        eff_cycle = billing_cycle or ("trial_7d" if target_plan == "starter" else ("annual" if effective_days >= 360 else "monthly"))
+        eff_currency = (currency or ("INR" if target_plan == "starter" else "USD")).upper()
         now = time.time()
         expires = now + effective_days * 86400
         sub_id = f"sub_{user_id}"
@@ -582,22 +643,54 @@ class SubscriptionRepository:
             with conn:
                 conn.execute(
                     """
-                    INSERT INTO subscriptions (id, user_id, plan_id, status, started_at, expires_at, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO subscriptions (
+                        id, user_id, plan_id, status, started_at, expires_at,
+                        auto_renew, billing_cycle, currency, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(user_id) DO UPDATE SET
                         plan_id = excluded.plan_id,
                         status = excluded.status,
                         started_at = excluded.started_at,
                         expires_at = excluded.expires_at,
+                        auto_renew = excluded.auto_renew,
+                        billing_cycle = excluded.billing_cycle,
+                        currency = excluded.currency,
                         updated_at = excluded.updated_at
                     """,
-                    (sub_id, user_id, target_plan, status, now, expires, now, now),
+                    (
+                        sub_id,
+                        user_id,
+                        target_plan,
+                        status,
+                        now,
+                        expires,
+                        1 if auto_renew else 0,
+                        eff_cycle,
+                        eff_currency,
+                        now,
+                        now,
+                    ),
                 )
         sub = SubscriptionRepository.get_by_user_id(user_id)
         if sub is None:
             raise RuntimeError(f"Failed to activate subscription record for {user_id}")
         _cloud_sync(immediate=True)
         return sub
+
+    @staticmethod
+    def set_auto_renew(user_id: str, auto_renew: bool) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    "UPDATE subscriptions SET auto_renew = ?, updated_at = ? WHERE user_id = ?",
+                    (1 if auto_renew else 0, now, user_id),
+                )
+        _cloud_sync(immediate=True)
+        return SubscriptionRepository.get_by_user_id(user_id)
 
     @staticmethod
     def update_status(user_id: str, status: str) -> None:
@@ -817,7 +910,7 @@ class BillingRepository:
         ):
             if val:
                 row = conn.execute(
-                    f"SELECT * FROM billing_transactions WHERE {col} = ? ORDER BY created_at DESC LIMIT 1",
+                    f"SELECT * FROM billing_transactions WHERE {col} = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
                     (val,),
                 ).fetchone()
                 if row:
@@ -954,7 +1047,7 @@ class BillingRepository:
         init_db()
         conn = get_connection()
         cur = conn.execute(
-            "SELECT * FROM billing_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+            "SELECT * FROM billing_transactions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
             (user_id, max(1, min(limit, 100))),
         )
         return [BillingRepository._decode_tx_row(r) or {} for r in cur.fetchall()]
@@ -971,6 +1064,68 @@ class BillingRepository:
             (user_id,),
         ).fetchone()
         return row is not None
+
+    @staticmethod
+    def latest_succeeded_paid_tx(user_id: str) -> dict[str, Any] | None:
+        if not user_id:
+            return None
+        init_db()
+        conn = get_connection()
+        row = conn.execute(
+            """
+            SELECT * FROM billing_transactions
+            WHERE user_id = ? AND status = 'succeeded' AND plan_id IN ('pro', 'business')
+            ORDER BY created_at DESC, rowid DESC LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+        return BillingRepository._decode_tx_row(row)
+
+    @staticmethod
+    def create_enterprise_inquiry(
+        *,
+        inquiry_id: str,
+        user_id: str | None,
+        full_name: str,
+        work_email: str,
+        company_name: str,
+        phone: str = "",
+        team_size: str = "",
+        notes: str = "",
+    ) -> dict[str, Any]:
+        init_db()
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO enterprise_inquiries (
+                        id, user_id, full_name, work_email, company_name,
+                        phone, team_size, notes, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?)
+                    """,
+                    (inquiry_id, user_id, full_name, work_email, company_name, phone, team_size, notes, now),
+                )
+        row = conn.execute("SELECT * FROM enterprise_inquiries WHERE id = ?", (inquiry_id,)).fetchone()
+        _cloud_sync(immediate=True)
+        return dict(row) if row else {}
+
+    @staticmethod
+    def list_enterprise_inquiries(user_id: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        if user_id:
+            cur = conn.execute(
+                "SELECT * FROM enterprise_inquiries WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                (user_id, max(1, min(limit, 100))),
+            )
+        else:
+            cur = conn.execute(
+                "SELECT * FROM enterprise_inquiries ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(limit, 100)),),
+            )
+        return [dict(r) for r in cur.fetchall()]
 
     @staticmethod
     def record_webhook_event_if_new(event_id: str, provider: str) -> bool:
@@ -1470,3 +1625,94 @@ class ApiUsageRepository:
             ],
             "recent": [dict(r) for r in recent],
         }
+
+
+# --- EmailVerificationRepository ------------------------------------------------------------------
+class EmailVerificationRepository:
+    @staticmethod
+    def upsert(
+        *,
+        verif_id: str,
+        email: str,
+        username: str,
+        password_hash: str,
+        salt: str,
+        otp_hash: str,
+        expires_at: float,
+        resend_after: float,
+    ) -> dict[str, Any]:
+        init_db()
+        now = time.time()
+        clean_email = email.strip().lower()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO email_verifications (
+                        id, email, username, password_hash, salt, otp_hash,
+                        expires_at, resend_after, attempts, verified, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+                    ON CONFLICT(email) DO UPDATE SET
+                        id = excluded.id,
+                        username = excluded.username,
+                        password_hash = excluded.password_hash,
+                        salt = excluded.salt,
+                        otp_hash = excluded.otp_hash,
+                        expires_at = excluded.expires_at,
+                        resend_after = excluded.resend_after,
+                        attempts = 0,
+                        verified = 0,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        verif_id,
+                        clean_email,
+                        username.strip(),
+                        password_hash,
+                        salt,
+                        otp_hash,
+                        expires_at,
+                        resend_after,
+                        now,
+                        now,
+                    ),
+                )
+        row = conn.execute("SELECT * FROM email_verifications WHERE LOWER(email) = LOWER(?)", (clean_email,)).fetchone()
+        return dict(row) if row else {}
+
+    @staticmethod
+    def get_by_email(email: str) -> dict[str, Any] | None:
+        if not email:
+            return None
+        init_db()
+        conn = get_connection()
+        row = conn.execute(
+            "SELECT * FROM email_verifications WHERE LOWER(email) = LOWER(?)",
+            (email.strip(),),
+        ).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def increment_attempts(email: str) -> dict[str, Any] | None:
+        init_db()
+        now = time.time()
+        clean_email = email.strip()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    "UPDATE email_verifications SET attempts = attempts + 1, updated_at = ? WHERE LOWER(email) = LOWER(?)",
+                    (now, clean_email),
+                )
+        return EmailVerificationRepository.get_by_email(clean_email)
+
+    @staticmethod
+    def delete_by_email(email: str) -> None:
+        if not email:
+            return
+        init_db()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute("DELETE FROM email_verifications WHERE LOWER(email) = LOWER(?)", (email.strip(),))

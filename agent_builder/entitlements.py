@@ -405,14 +405,29 @@ def set_plan_id(user_id: str | None, plan_id: str) -> None:
         _write_plans(store)
 
 
-def activate_paid_subscription(user_id: str | None, plan_id: str, duration_days: int = 30) -> None:
+def activate_paid_subscription(
+    user_id: str | None,
+    plan_id: str,
+    duration_days: int = 30,
+    *,
+    auto_renew: bool = True,
+    billing_cycle: str | None = None,
+    currency: str | None = None,
+) -> None:
     """Activate a subscription after verified/demo payment checkout (bypasses legacy admin-username gate)."""
     plan_definition(plan_id)  # validate
     pid = plan_id.strip().lower()
     if user_id:
         from .db import SubscriptionRepository
 
-        SubscriptionRepository.activate_paid_plan(user_id, pid, duration_days=duration_days)
+        SubscriptionRepository.activate_paid_plan(
+            user_id,
+            pid,
+            duration_days=duration_days,
+            auto_renew=auto_renew,
+            billing_cycle=billing_cycle,
+            currency=currency,
+        )
 
     with _plans_lock:
         store = _read_plans()
@@ -791,6 +806,9 @@ def plan_status(user_id: str | None) -> dict[str, Any]:
     started_at = sub["started_at"] if sub else now
     expires_at = sub["expires_at"] if sub else (now + 7 * 86400)
     is_expired = sub_status == "expired" or now >= expires_at
+    auto_renew = bool(sub.get("auto_renew", 1)) if sub else True
+    billing_cycle = (sub.get("billing_cycle") if sub else None) or ("trial_7d" if plan_id == "starter" else "monthly")
+    billing_currency = (sub.get("currency") if sub else None) or ("INR" if plan_id == "starter" else "USD")
     requires_onboarding_checkout = bool(user_id and not is_expired and not billing_verified)
 
     return {
@@ -807,6 +825,9 @@ def plan_status(user_id: str | None) -> dict[str, Any]:
         "plan_started_at": started_at,
         "plan_expires_at": expires_at,
         "is_expired": is_expired,
+        "auto_renew": auto_renew,
+        "billing_cycle": billing_cycle,
+        "billing_currency": billing_currency,
         "billing_verified": billing_verified,
         "requires_onboarding_checkout": requires_onboarding_checkout,
         "usage": {

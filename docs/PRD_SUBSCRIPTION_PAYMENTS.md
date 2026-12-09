@@ -117,3 +117,40 @@ sequenceDiagram
 | **M2 — Entitlement Cleanup** | Replace `"admin"` username check with real RBAC `role`; restrict `PUT /api/plan` from granting paid tiers without verified transaction. | Prerequisite before accepting any real money. |
 | **M3 — Live PSP Sandbox** | Integrate chosen PSP SDK (`PSPBillingProvider`), Hosted Elements iframe, server `checkout-session`, signed `/api/billing/webhook` + idempotency table, test with PSP sandbox cards. | Requires Lead answers from Section 1 + PSP Sandbox keys. |
 | **M4 — Production Hardening** | Secret Manager keys, Cloud SQL durability, rate limiting, tax/invoice PDF, end-to-end webhook replay & failure tests. | Go-live gate sign-off. |
+
+---
+
+## 7. What Is Implemented Now (Simple Demo Guide)
+
+This section summarizes what is live in Tectonic today so you can walk your Lead through every feature step-by-step:
+
+### Implemented Payment Features
+1. **Onboarding Plan Gate (`Starter` 7-Day Trial with ₹1 / $1 Tokenization Refund):**
+   - New users see the Plan Picker immediately after registering or logging in (`requires_onboarding_checkout`).
+   - Picking **Starter** grants 7 days free (`₹0` / `$0` plan fee) and runs a **₹1 (INR) or $1 (USD) card/UPI verification charge** that is immediately marked **Auto-Refunded** once verified.
+2. **Payment Gateway = Razorpay + Currency Selector (`USD` / `INR`):**
+   - Users can toggle **`$ USD`** or **`₹ INR`** on all plans (`Starter`, `Pro`, `Business`).
+   - Supports **Razorpay Live Checkout** (Cards, UPI, Netbanking, Wallets, EMI, Pay Later via `/api/billing/razorpay/verify` and `/api/billing/webhook`).
+   - **Live → Demo Redirect:** If `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` are not yet added to `.env`, submitting in Razorpay Live mode automatically redirects the final payment check step to the **Demo Simulator** (`redirect_demo`) while still running real server calculations (discount, tax, proration, invoice, DB persistence).
+3. **Real Pricing Math (Discount, Tax, Proration & Auto-Renewal):**
+   - **20% Annual Discount:** Monthly vs. Annual toggle applies annual savings automatically.
+   - **Tax Calculation (`GET /api/billing/preview`):** Adds **18% GST** for `INR` and **10% Sales Tax** for `USD` (configurable via `TECTONIC_INR_TAX_RATE` / `TECTONIC_USD_TAX_RATE`; 0% tax on Starter's ₹1/$1 refundable verification).
+   - **Upgrade & Downgrade Proration:** Switching between `Pro` and `Business` calculates unused remaining days from your current plan and credits them toward the new plan.
+   - **Auto-Renewal & Date Calculation:** Displays exact **Trial End Date** (`+7 days`) or **Next Renewal Date** (`+30d` monthly / `+365d` annual) with a live **Auto-Renew ON/OFF** toggle (`POST /api/billing/auto-renew`).
+4. **Full Professional Tax Invoice (`InvoiceModal.tsx`):**
+   - Available immediately after checkout (**View Full Tax Invoice**) and on every row of the Billing History table in `PlanReportPanel.tsx`, with **Print / Save PDF** and **Download JSON Receipt**.
+5. **Enterprise Contact Sales Form (`enterprise_inquiries` table):**
+   - Clicking **Contact sales** on Enterprise opens a form (Name, Work Email, Company, Team Size, Phone, Notes), saves directly into SQLite `enterprise_inquiries` via `POST /api/billing/enterprise-inquiry`, and confirms: *"Someone from our team will reach out to you within 48 hours."*
+
+### How to Enable Real Free Razorpay Test Payments Later
+1. Create a free Razorpay account and switch to **Test Mode** in the Razorpay Dashboard (no real money charged).
+2. Under **Account & Settings → API Keys**, generate a **Test Key** (`rzp_test_...` + Key Secret).
+3. Under **Account & Settings → Webhooks**, create a webhook pointing to `<your-url>/api/billing/webhook` and copy the **Webhook Secret**.
+4. Add to `.env`:
+   ```env
+   TECTONIC_BILLING_MODE=live
+   RAZORPAY_KEY_ID=rzp_test_your_key_id
+   RAZORPAY_KEY_SECRET=your_test_key_secret
+   RAZORPAY_WEBHOOK_SECRET=your_webhook_secret
+   ```
+

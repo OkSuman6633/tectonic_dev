@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Building2, Check, CreditCard, Crown, Loader2, LogOut, Rocket, UserPlus, X, Zap } from 'lucide-react';
-import { choosePlan, fmtTokens, getPlans, type BillingCycle, type PlanSummary } from '../../services/plans';
+import {
+  choosePlan,
+  fmtTokens,
+  getPlans,
+  type BillingCycle,
+  type CurrencyCode,
+  type PlanSummary,
+} from '../../services/plans';
 import { getUser, signOut } from '../../services/auth';
 import { ThemeToggle } from '../ThemeToggle';
 import { CheckoutModal } from './CheckoutModal';
@@ -33,6 +40,7 @@ export const PlanPicker: React.FC<{
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
+  const [displayCurrency, setDisplayCurrency] = useState<CurrencyCode>('USD');
   const [checkoutPlan, setCheckoutPlan] = useState<PlanSummary | null>(null);
 
   const currentUser = getUser();
@@ -66,19 +74,29 @@ export const PlanPicker: React.FC<{
   };
 
   const chosenId = current !== undefined ? current : plans?.find((p) => p.chosen)?.id;
+  const tierRank: Record<string, number> = { starter: 0, pro: 1, business: 2, enterprise: 3 };
+  const currentRank = chosenId && chosenId in tierRank ? tierRank[chosenId] : 0;
 
   const card = (p: PlanSummary) => {
     const chosen = onboarding ? false : p.id === chosenId;
     const isCheckoutPlan = p.id === 'pro' || p.id === 'business' || p.id === 'enterprise' || (p.id === 'starter' && onboarding && !expired);
     const isAvailable = isCheckoutPlan ? true : p.available !== false;
+    const isDowngrade = !onboarding && !chosen && (tierRank[p.id] ?? 0) < currentRank && p.id !== 'starter';
+    const verifyLabel = displayCurrency === 'INR' ? '₹1 verify' : '$1 verify';
     const priceLabel =
       p.id === 'starter'
-        ? '₹0 / 7d'
+        ? displayCurrency === 'INR'
+          ? '₹0 / 7d'
+          : '$0 / 7d'
         : p.id === 'enterprise'
           ? 'Custom'
-          : cycle === 'annual'
-            ? p.annual_price_display ?? (p.id === 'business' ? '$79/mo' : '$23/mo')
-            : p.monthly_price_display ?? (p.id === 'business' ? '$99/mo' : '$29/mo');
+          : displayCurrency === 'INR'
+            ? cycle === 'annual'
+              ? (p.id === 'business' ? '₹6,800/mo' : '₹2,000/mo')
+              : (p.id === 'business' ? '₹8,499/mo' : '₹2,499/mo')
+            : cycle === 'annual'
+              ? p.annual_price_display ?? (p.id === 'business' ? '$79/mo' : '$23/mo')
+              : p.monthly_price_display ?? (p.id === 'business' ? '$99/mo' : '$29/mo');
 
     let buttonText = chosen
       ? 'Your plan'
@@ -86,9 +104,11 @@ export const PlanPicker: React.FC<{
         ? 'Contact sales'
         : p.id === 'starter'
           ? onboarding
-            ? 'Start 7-Day Trial (₹1)'
+            ? `Start 7-Day Trial (${displayCurrency === 'INR' ? '₹1' : '$1'})`
             : `Choose ${p.name}`
-          : `Upgrade to ${p.name}`;
+          : isDowngrade
+            ? `Downgrade to ${p.name}`
+            : `Upgrade to ${p.name}`;
     if (!chosen && !isAvailable) {
       buttonText = p.id === 'starter' ? 'Trial Expired' : 'Unavailable';
     }
@@ -122,10 +142,10 @@ export const PlanPicker: React.FC<{
           <div className="shrink-0 text-right">
             <div className="text-sm font-bold text-slate-100">{priceLabel}</div>
             {p.id === 'starter' && (
-              <div className="text-[9.5px] text-amber-300">₹1 verify (UPI/Card)</div>
+              <div className="text-[9.5px] text-amber-300">{verifyLabel} · auto-refunded</div>
             )}
             {cycle === 'annual' && (p.id === 'pro' || p.id === 'business') && (
-              <div className="text-[9.5px] text-emerald-400">billed yearly</div>
+              <div className="text-[9.5px] text-emerald-400">billed yearly · -20%</div>
             )}
           </div>
         </div>
@@ -208,6 +228,20 @@ export const PlanPicker: React.FC<{
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <div className="hidden sm:flex items-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
+            {(['USD', 'INR'] as CurrencyCode[]).map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setDisplayCurrency(c)}
+                className={`rounded-lg px-2 py-1 font-mono font-medium transition-colors ${
+                  displayCurrency === c ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+                }`}
+              >
+                {c === 'INR' ? '₹ INR' : '$ USD'}
+              </button>
+            ))}
+          </div>
+          <div className="hidden sm:flex items-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setCycle('monthly')}
@@ -248,26 +282,42 @@ export const PlanPicker: React.FC<{
         </div>
       </div>
 
-      {/* Mobile billing cycle toggle */}
-      <div className="flex sm:hidden items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
-        <button
-          type="button"
-          onClick={() => setCycle('monthly')}
-          className={`flex-1 rounded-lg py-1 font-medium transition-colors ${
-            cycle === 'monthly' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
-          }`}
-        >
-          Monthly
-        </button>
-        <button
-          type="button"
-          onClick={() => setCycle('annual')}
-          className={`flex-1 rounded-lg py-1 font-medium transition-colors ${
-            cycle === 'annual' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
-          }`}
-        >
-          Annual (-20%)
-        </button>
+      {/* Mobile currency + billing cycle toggle */}
+      <div className="flex sm:hidden items-center gap-2">
+        <div className="flex items-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
+          {(['USD', 'INR'] as CurrencyCode[]).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setDisplayCurrency(c)}
+              className={`rounded-lg px-2 py-1 font-mono font-medium transition-colors ${
+                displayCurrency === c ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+              }`}
+            >
+              {c === 'INR' ? '₹' : '$'}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-1 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setCycle('monthly')}
+            className={`flex-1 rounded-lg py-1 font-medium transition-colors ${
+              cycle === 'monthly' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+            }`}
+          >
+            Monthly
+          </button>
+          <button
+            type="button"
+            onClick={() => setCycle('annual')}
+            className={`flex-1 rounded-lg py-1 font-medium transition-colors ${
+              cycle === 'annual' ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
+            }`}
+          >
+            Annual (-20%)
+          </button>
+        </div>
       </div>
 
       {expired && (
@@ -343,6 +393,7 @@ export const PlanPicker: React.FC<{
         <CheckoutModal
           plan={checkoutPlan}
           initialCycle={cycle}
+          initialCurrency={displayCurrency}
           onClose={() => setCheckoutPlan(null)}
           onSuccess={() => {
             setCheckoutPlan(null);

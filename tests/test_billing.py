@@ -139,7 +139,8 @@ def test_demo_checkout_decline_3ds_and_activation(isolated_billing_env):
 
     history = BillingRepository.list_transactions(uid)
     assert len(history) == 3
-    assert history[0]["amount_cents"] == 94800
+    # Business Annual USD ($948 subtotal + 10% tax = $1,042.80)
+    assert history[0]["amount_cents"] == 94800 + round(94800 * 0.10)
     assert history[0]["card_last4"] == "4242"
     methods = BillingRepository.list_payment_methods(uid)
     assert len(methods) >= 1
@@ -229,6 +230,133 @@ def test_new_user_requires_onboarding_and_starter_rs1_verify_unlocks(isolated_bi
     assert res["plan_status"]["plan_id"] == "starter"
     assert res["plan_status"]["billing_verified"] is True
     assert res["plan_status"]["requires_onboarding_checkout"] is False
+    inv = (res["transaction"].get("method_details") or {}).get("invoice") or {}
+    assert inv["refund_status"] == "refunded"
+    assert inv["refunded_cents"] == 100
+    assert inv["tax_cents"] == 0
+
+
+def test_tax_annual_discount_proration_and_enterprise_db(isolated_billing_env):
+    reg = auth.register("pro_builder", "StrongPass123!", email="pro@example.com")
+    uid = reg["id"]
+
+    # 1. Preview Pro Annual USD -> includes 20%+ annual discount & 10% US tax + renewal date
+    pro_annual_q = billing.calculate_checkout_quote(
+        user_id=uid, plan_id="pro", billing_cycle="annual", currency="USD", auto_renew=True
+    )
+    assert pro_annual_q["base_cents"] == 34800
+    assert pro_annual_q["annual_discount_cents"] == 7200
+    assert pro_annual_q["plan_subtotal_cents"] == 27600
+    assert pro_annual_q["tax_cents"] == 2760
+    assert pro_annual_q["total_cents"] == 30360
+    assert pro_annual_q["duration_days"] == 365
+
+    # 2. Preview Pro Monthly INR -> includes 18% GST
+    pro_inr_q = billing.calculate_checkout_quote(
+        user_id=uid, plan_id="pro", billing_cycle="monthly", currency="INR", auto_renew=True
+    )
+    assert pro_inr_q["plan_subtotal_cents"] == 249900
+    assert pro_inr_q["tax_cents"] == round(249900 * 0.18)
+    assert pro_inr_q["total_cents"] == 249900 + round(249900 * 0.18)
+
+    # 3. Activate Pro Monthly USD, then preview upgrade -> Business applies proration credit
+    billing.process_checkout(
+        uid,
+        {
+            "plan_id": "pro",
+            "billing_cycle": "monthly",
+            "billing_mode": "demo",
+            "currency": "USD",
+            "card_token": "tok_demo_visa_4242",
+            "card_brand": "Visa",
+            "card_last4": "4242",
+            "exp_month": 12,
+            "exp_year": 2029,
+        },
+    )
+    up_q = billing.calculate_checkout_quote(
+        user_id=uid, plan_id="business", billing_cycle="monthly", currency="USD", auto_renew=True
+    )
+    assert up_q["change_type"] == "upgrade"
+    assert up_q["previous_plan_id"] == "pro"
+    assert up_q["proration_credit_cents"] > 0
+    assert up_q["total_cents"] < 9900 + 990
+
+    # Upgrade to Business, then toggle auto-renew OFF, then test Downgrade -> Pro credit
+    billing.process_checkout(
+        uid,
+        {
+            "plan_id": "business",
+            "billing_cycle": "monthly",
+            "billing_mode": "demo",
+            "currency": "USD",
+            "card_token": "tok_demo_visa_4242",
+            "card_brand": "Visa",
+            "card_last4": "4242",
+            "exp_month": 12,
+            "exp_year": 2029,
+        },
+    )
+    toggled = billing.toggle_auto_renew(uid, False)
+    assert toggled["auto_renew"] is False
+    assert toggled["plan_status"]["auto_renew"] is False
+
+    down_q = billing.calculate_checkout_quote(
+        user_id=uid, plan_id="pro", billing_cycle="monthly", currency="USD", auto_renew=True
+    )
+    assert down_q["change_type"] == "downgrade"
+    assert down_q["proration_credit_cents"] == 2900
+    assert down_q["total_cents"] == 0
+
+    # 4. Starter USD tokenization ($1 refundable) also supported
+    fresh = auth.register("usd_trial_user", "StrongPass123!", email="usd@example.com")
+    starter_usd = billing.process_checkout(
+        fresh["id"],
+        {
+            "plan_id": "starter",
+            "billing_cycle": "trial_7d",
+            "billing_mode": "demo",
+            "currency": "USD",
+            "card_token": "tok_demo_visa_4242",
+            "card_brand": "Visa",
+            "card_last4": "4242",
+            "exp_month": 12,
+            "exp_year": 2029,
+        },
+    )
+    assert starter_usd["transaction"]["currency"] == "USD"
+    assert starter_usd["transaction"]["amount_cents"] == 100
+
+    # 5. Live Razorpay checkout without merchant keys redirects cleanly to Demo
+    redir = billing.process_checkout(
+        uid,
+        {
+            "plan_id": "pro",
+            "billing_cycle": "monthly",
+            "billing_mode": "live",
+            "currency": "INR",
+        },
+    )
+    assert redir["status"] == "redirect_demo"
+    assert redir["redirect_to_demo"] is True
+
+    # 6. Enterprise Contact Sales saves inquiry to DB with 48-hr confirmation
+    inq_res = billing.submit_enterprise_inquiry(
+        uid,
+        {
+            "full_name": "Priya Nair",
+            "work_email": "priya@acme.io",
+            "company_name": "Acme AI",
+            "phone": "+919876543210",
+            "team_size": "50-200",
+            "notes": "Need SAML SSO and VPC deploy",
+        },
+    )
+    assert inq_res["status"] == "submitted"
+    assert "48 hours" in inq_res["message"]
+    rows = BillingRepository.list_enterprise_inquiries(uid)
+    assert len(rows) == 1
+    assert rows[0]["company_name"] == "Acme AI"
 
 
 def test_expired_starter_user_can_checkout_via_http(isolated_billing_env):
@@ -408,6 +536,7 @@ def test_razorpay_full_order_verify_capture_and_idempotent_webhook(isolated_bill
     uid = reg["id"]
 
     rzp_calls: list[tuple[str, str, dict | None]] = []
+    expected_amount = round(249900 * 1.18)  # 249900 + 18% GST = 294882
 
     def fake_razorpay_request(method: str, path: str, json_body: dict | None = None):
         rzp_calls.append((method, path, json_body))
@@ -422,7 +551,7 @@ def test_razorpay_full_order_verify_capture_and_idempotent_webhook(isolated_bill
             return {
                 "id": "pay_RzpTest001",
                 "order_id": "order_RzpTest001",
-                "amount": 249900,
+                "amount": expected_amount,
                 "currency": "INR",
                 "status": "authorized",
                 "method": "upi",
@@ -432,7 +561,7 @@ def test_razorpay_full_order_verify_capture_and_idempotent_webhook(isolated_bill
             return {
                 "id": "pay_RzpTest001",
                 "order_id": "order_RzpTest001",
-                "amount": 249900,
+                "amount": expected_amount,
                 "currency": "INR",
                 "status": "captured",
                 "method": "upi",
@@ -466,7 +595,7 @@ def test_razorpay_full_order_verify_capture_and_idempotent_webhook(isolated_bill
     assert init_body["status"] == "pending"
     assert init_body["provider"] == "razorpay"
     assert init_body["razorpay"]["order_id"] == "order_RzpTest001"
-    assert init_body["razorpay"]["amount"] == 249900
+    assert init_body["razorpay"]["amount"] == expected_amount
     assert init_body["razorpay"]["currency"] == "INR"
     tx_id = init_body["tx_id"]
 
@@ -519,7 +648,7 @@ def test_razorpay_full_order_verify_capture_and_idempotent_webhook(isolated_bill
                     "entity": {
                         "id": "pay_RzpTest001",
                         "order_id": "order_RzpTest001",
-                        "amount": 249900,
+                        "amount": expected_amount,
                         "currency": "INR",
                         "status": "captured",
                         "method": "upi",
@@ -612,7 +741,7 @@ def test_razorpay_async_webhook_activates_when_browser_closed(isolated_billing_e
                     "entity": {
                         "id": "pay_Async001",
                         "order_id": "order_Async001",
-                        "amount": 8159900,
+                        "amount": init_res["razorpay"]["amount"],
                         "currency": "INR",
                         "status": "captured",
                         "method": "netbanking",

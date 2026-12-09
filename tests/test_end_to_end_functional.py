@@ -81,6 +81,7 @@ def test_e2e_user_journey_builtin_agent_conversations_and_cold_restart(tmp_path,
     monkeypatch.setenv("TECTONIC_GCS_PREFIX", "tectonic-e2e")
     monkeypatch.setenv("TECTONIC_AUTH_SECRET", "e2e-stable-secret")
     monkeypatch.setenv("TECTONIC_AUTH", "on")
+    monkeypatch.setenv("TECTONIC_EMAIL_OTP_REQUIRED", "off")
     monkeypatch.setenv("GOOGLE_API_KEY", "test-platform-key-should-not-leak")
     monkeypatch.setattr(workspace, "OUTPUT_DIR", out_dir)
     monkeypatch.setattr(directory, "OUTPUT_DIR", out_dir)
