@@ -24,7 +24,14 @@ from typing import Any
 
 import bcrypt
 
-from .db import SubscriptionRepository, UserRepository, data_dir as _get_data_dir, init_db
+from . import email_otp
+from .db import (
+    EmailVerificationRepository,
+    SubscriptionRepository,
+    UserRepository,
+    data_dir as _get_data_dir,
+    init_db,
+)
 from .shared_libraries.constants import PROJECT_ROOT
 from .workspace import as_user, is_user_id, owner_of_app
 
@@ -94,6 +101,7 @@ def _public(user: dict) -> dict:
         "id": user["id"],
         "username": user["username"],
         "email": user.get("email", ""),
+        "email_verified": bool(user.get("email_verified")),
         "admin": admin_flag,
         "role": "admin" if admin_flag else (str(user.get("role") or "user").strip().lower() or "user"),
         "org_id": str(user.get("org_id") or "default").strip() or "default",
@@ -129,7 +137,13 @@ def require_admin(user: dict | None) -> dict:
     return user
 
 
-def register(username: str, password: str, email: str | None = None, *, org_id: str = "default", role: str | None = None) -> dict:
+def _validate_signup_inputs(
+    username: str,
+    password: str,
+    email: str | None = None,
+    *,
+    require_real_email: bool = False,
+) -> tuple[str, str]:
     clean_username = " ".join((username or "").strip().split())
     if not _USERNAME.match(clean_username) or len(clean_username) < 3 or len(clean_username) > 32:
         raise AuthError("Username must be 3-32 characters: letters, digits, spaces, '_', '.' or '-'.")
@@ -137,7 +151,12 @@ def register(username: str, password: str, email: str | None = None, *, org_id: 
         raise AuthError("Password must be at least 8 characters.")
 
     clean_email = (email or "").strip()
-    if clean_email:
+    if require_real_email:
+        try:
+            clean_email = email_otp.validate_deliverable_email(clean_email)
+        except email_otp.EmailDeliveryError as exc:
+            raise AuthError(str(exc)) from exc
+    elif clean_email:
         if not _EMAIL.match(clean_email):
             raise AuthError("Please provide a valid email address.")
     else:
@@ -150,11 +169,28 @@ def register(username: str, password: str, email: str | None = None, *, org_id: 
             raise AuthError("That username is taken.")
         if UserRepository.get_by_email(clean_email):
             raise AuthError("An account with that email already exists.")
+    return clean_username, clean_email
+
+
+def _finalize_user_creation(
+    *,
+    clean_username: str,
+    clean_email: str,
+    pw_hash: str,
+    salt: str,
+    email_verified: bool,
+    org_id: str = "default",
+    role: str | None = None,
+) -> dict:
+    init_db()
+    with _lock:
+        if UserRepository.get_by_username(clean_username):
+            raise AuthError("That username is taken.")
+        if UserRepository.get_by_email(clean_email):
+            raise AuthError("An account with that email already exists.")
 
         is_first = UserRepository.count() == 0
         is_admin_user = is_first or is_admin_username(clean_username) or (str(role or "").strip().lower() == "admin")
-        pw_hash = _hash_bcrypt(password)
-        salt = secrets.token_bytes(16).hex()
         user_id = f"u_{secrets.token_hex(6)}"
 
         user = UserRepository.create(
@@ -166,11 +202,9 @@ def register(username: str, password: str, email: str | None = None, *, org_id: 
             is_admin=is_admin_user,
             org_id=org_id,
             role="admin" if is_admin_user else "user",
+            email_verified=email_verified,
         )
-
-        # Automatic 7-Day Starter Trial assignment
         SubscriptionRepository.create_starter(user_id)
-
         _sync_legacy_users_json(user)
 
     try:
@@ -181,6 +215,148 @@ def register(username: str, password: str, email: str | None = None, *, org_id: 
         pass
 
     return _public(user)
+
+
+def register(
+    username: str,
+    password: str,
+    email: str | None = None,
+    *,
+    email_verified: bool = False,
+    org_id: str = "default",
+    role: str | None = None,
+) -> dict:
+    clean_username, clean_email = _validate_signup_inputs(username, password, email, require_real_email=False)
+    pw_hash = _hash_bcrypt(password)
+    salt = secrets.token_bytes(16).hex()
+    return _finalize_user_creation(
+        clean_username=clean_username,
+        clean_email=clean_email,
+        pw_hash=pw_hash,
+        salt=salt,
+        email_verified=email_verified,
+        org_id=org_id,
+        role=role,
+    )
+
+
+def email_otp_required() -> bool:
+    return os.getenv("TECTONIC_EMAIL_OTP_REQUIRED", "on").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _stage_and_send_otp(
+    *,
+    verif_id: str,
+    clean_email: str,
+    clean_username: str,
+    pw_hash: str,
+    salt: str,
+    existing_resend_after: float = 0.0,
+) -> dict[str, Any]:
+    now = time.time()
+    if existing_resend_after > now:
+        wait_sec = max(1, int(existing_resend_after - now))
+        raise AuthError(f"Please wait {wait_sec}s before requesting another verification code.")
+
+    otp_code = email_otp.generate_otp_code()
+    try:
+        email_otp.send_otp_email(recipient_email=clean_email, username=clean_username, otp_code=otp_code)
+    except email_otp.EmailDeliveryError as exc:
+        raise AuthError(str(exc)) from exc
+
+    otp_hash = email_otp.hash_otp(clean_email, otp_code, _secret().hex())
+    now = time.time()
+    EmailVerificationRepository.upsert(
+        verif_id=verif_id,
+        email=clean_email,
+        username=clean_username,
+        password_hash=pw_hash,
+        salt=salt,
+        otp_hash=otp_hash,
+        expires_at=now + email_otp.OTP_TTL_SECONDS,
+        resend_after=now + email_otp.OTP_RESEND_COOLDOWN_SECONDS,
+    )
+    return {
+        "status": "otp_sent",
+        "email": clean_email,
+        "expires_in_seconds": email_otp.OTP_TTL_SECONDS,
+        "resend_after_seconds": email_otp.OTP_RESEND_COOLDOWN_SECONDS,
+    }
+
+
+def request_signup_otp(username: str, password: str, email: str) -> dict[str, Any]:
+    """Validate signup details, send 6-digit OTP via real Gmail SMTP, and stage pending verification."""
+    clean_username, clean_email = _validate_signup_inputs(username, password, email, require_real_email=True)
+    existing = EmailVerificationRepository.get_by_email(clean_email)
+    return _stage_and_send_otp(
+        verif_id=f"ev_{secrets.token_hex(8)}",
+        clean_email=clean_email,
+        clean_username=clean_username,
+        pw_hash=_hash_bcrypt(password),
+        salt=secrets.token_bytes(16).hex(),
+        existing_resend_after=float((existing or {}).get("resend_after") or 0.0),
+    )
+
+
+def resend_signup_otp(email: str) -> dict[str, Any]:
+    """Generate and deliver a fresh 6-digit OTP to an existing pending registration."""
+    try:
+        clean_email = email_otp.validate_deliverable_email(email)
+    except email_otp.EmailDeliveryError as exc:
+        raise AuthError(str(exc)) from exc
+
+    rec = EmailVerificationRepository.get_by_email(clean_email)
+    if not rec:
+        raise AuthError("No pending registration found for that email. Please submit the signup form again.")
+    return _stage_and_send_otp(
+        verif_id=str(rec["id"]),
+        clean_email=clean_email,
+        clean_username=str(rec["username"]),
+        pw_hash=str(rec["password_hash"]),
+        salt=str(rec.get("salt") or ""),
+        existing_resend_after=float(rec.get("resend_after") or 0.0),
+    )
+
+
+def verify_signup_otp(email: str, otp: str) -> dict:
+    """Verify the 6-digit email OTP and create the verified user account + 7-day Starter trial."""
+    clean_email = (email or "").strip().lower()
+    clean_otp = "".join(ch for ch in (otp or "") if ch.isdigit())
+    if not clean_email or len(clean_otp) != 6:
+        raise AuthError("Please enter the 6-digit verification code sent to your email.")
+
+    rec = EmailVerificationRepository.get_by_email(clean_email)
+    if not rec:
+        raise AuthError("No verification code found for this email. Please request a new code.")
+
+    now = time.time()
+    if now > float(rec.get("expires_at") or 0.0):
+        EmailVerificationRepository.delete_by_email(clean_email)
+        raise AuthError("Verification code expired. Please sign up again to receive a new code.")
+
+    attempts = int(rec.get("attempts") or 0)
+    if attempts >= email_otp.OTP_MAX_ATTEMPTS:
+        EmailVerificationRepository.delete_by_email(clean_email)
+        raise AuthError("Too many incorrect OTP attempts. Please sign up again.")
+
+    if not email_otp.verify_otp_hash(clean_email, clean_otp, str(rec["otp_hash"]), _secret().hex()):
+        updated = EmailVerificationRepository.increment_attempts(clean_email)
+        new_attempts = int((updated or {}).get("attempts") or attempts + 1)
+        remaining = max(0, email_otp.OTP_MAX_ATTEMPTS - new_attempts)
+        if remaining == 0:
+            EmailVerificationRepository.delete_by_email(clean_email)
+            raise AuthError("Too many incorrect OTP attempts. Please sign up again.")
+        raise AuthError(f"Invalid verification code. {remaining} attempt(s) remaining.")
+
+    user = _finalize_user_creation(
+        clean_username=str(rec["username"]),
+        clean_email=clean_email,
+        pw_hash=str(rec["password_hash"]),
+        salt=str(rec.get("salt") or ""),
+        email_verified=True,
+    )
+    EmailVerificationRepository.delete_by_email(clean_email)
+    return user
 
 
 def login(identifier: str, password: str) -> dict:

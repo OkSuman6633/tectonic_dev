@@ -4,6 +4,8 @@ substitutions:
   _SERVICE_NAME: 'tectonic'
   _STATE_BUCKET: ''
   _APIFY_SECRET: ''
+  _SMTP_USER_SECRET: ''
+  _SMTP_PASS_SECRET: ''
 
 steps:
   # Step 1: Build the Docker image
@@ -39,6 +41,16 @@ steps:
           SECRETS="$${SECRETS},${_APIFY_SECRET}"
         elif gcloud secrets describe apify-token >/dev/null 2>&1; then
           SECRETS="$${SECRETS},APIFY_TOKEN=apify-token:latest"
+        fi
+        if [ -n "${_SMTP_USER_SECRET}" ]; then
+          SECRETS="$${SECRETS},${_SMTP_USER_SECRET}"
+        elif gcloud secrets describe tectonic-smtp-user >/dev/null 2>&1; then
+          SECRETS="$${SECRETS},TECTONIC_SMTP_USER=tectonic-smtp-user:latest"
+        fi
+        if [ -n "${_SMTP_PASS_SECRET}" ]; then
+          SECRETS="$${SECRETS},${_SMTP_PASS_SECRET}"
+        elif gcloud secrets describe tectonic-smtp-app-password >/dev/null 2>&1; then
+          SECRETS="$${SECRETS},TECTONIC_SMTP_APP_PASSWORD=tectonic-smtp-app-password:latest"
         fi
         gcloud run deploy "${_SERVICE_NAME}" \
           --image "gcr.io/$PROJECT_ID/tectonic:latest" \

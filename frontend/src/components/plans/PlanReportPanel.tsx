@@ -1,17 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, AlertTriangle, CreditCard, Loader2, Gauge, Receipt } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, CalendarClock, CreditCard, FileText, Loader2, Gauge, Receipt } from 'lucide-react';
 import {
   fmtBytes,
+  fmtDateShort,
   fmtMoney,
   fmtTokens,
   formatSavedMethodLabel,
   formatTransactionMethodLabel,
   getBillingHistory,
+  getPlan,
   getPlanReport,
+  toggleAutoRenew,
   type AccountReport,
   type BillingHistory,
+  type BillingTransaction,
+  type PlanStatus,
   type ProjectReport,
 } from '../../services/plans';
+import { InvoiceModal } from './InvoiceModal';
 
 /**
  * The single place where the current plan's live consumption is shown: monthly tokens and agent
@@ -64,13 +70,17 @@ const ProjectCard: React.FC<{ report: ProjectReport }> = ({ report }) => {
 
 export const PlanReportPanel: React.FC = () => {
   const [report, setReport] = useState<AccountReport | null>(null);
+  const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null);
   const [history, setHistory] = useState<BillingHistory | null>(null);
+  const [selectedInvoice, setSelectedInvoice] = useState<BillingTransaction | null>(null);
+  const [renewBusy, setRenewBusy] = useState(false);
   const [error, setError] = useState('');
 
   const loadAll = () => {
     getPlanReport()
       .then((r) => (r ? setReport(r) : setError('Could not load the usage report.')))
       .catch(() => setError('Could not load the usage report.'));
+    getPlan().then((s) => s && setPlanStatus(s));
     getBillingHistory().then((h) => h && setHistory(h));
   };
 
@@ -97,9 +107,45 @@ export const PlanReportPanel: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Gauge className="h-4 w-4 text-sky-400" />
-        <h3 className="text-sm font-semibold text-slate-100">Plan usage — {report.plan_name}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Gauge className="h-4 w-4 text-sky-400" />
+          <h3 className="text-sm font-semibold text-slate-100">Plan usage — {report.plan_name}</h3>
+        </div>
+        {planStatus && (
+          <div className="flex flex-wrap items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-[11px]">
+            <CalendarClock className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+            <span className="text-slate-300">
+              {planStatus.effective_plan_id === 'starter'
+                ? `Trial ends ${fmtDateShort(planStatus.plan_expires_at)}`
+                : planStatus.auto_renew !== false
+                  ? `Auto-renews ${fmtDateShort(planStatus.plan_expires_at)}`
+                  : `Ends ${fmtDateShort(planStatus.plan_expires_at)}`}
+            </span>
+            {planStatus.effective_plan_id !== 'starter' && (
+              <button
+                type="button"
+                disabled={renewBusy}
+                onClick={async () => {
+                  setRenewBusy(true);
+                  try {
+                    const updated = await toggleAutoRenew(!(planStatus.auto_renew !== false));
+                    setPlanStatus(updated.plan_status);
+                  } finally {
+                    setRenewBusy(false);
+                  }
+                }}
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                  planStatus.auto_renew !== false
+                    ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-slate-700/60 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                Auto-Renew: {planStatus.auto_renew !== false ? 'ON' : 'OFF'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
@@ -186,37 +232,56 @@ export const PlanReportPanel: React.FC = () => {
                     <th className="px-3 py-2">Method</th>
                     <th className="px-3 py-2 text-right">Amount</th>
                     <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2 text-right">Receipt</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {history.transactions.slice(0, 8).map((tx) => (
-                    <tr key={tx.id} className="border-t border-white/[0.05] text-slate-300">
-                      <td className="px-3 py-2 font-mono text-slate-200">{tx.invoice_number}</td>
-                      <td className="px-3 py-2 capitalize">
-                        {tx.plan_id} · <span className="text-slate-400">{tx.billing_cycle}</span>
-                      </td>
-                      <td className="px-3 py-2">{formatTransactionMethodLabel(tx)}</td>
-                      <td className="px-3 py-2 text-right font-mono">{fmtMoney(tx.amount_cents, tx.currency)}</td>
-                      <td className="px-3 py-2">
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                            tx.status === 'succeeded'
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : tx.status === 'declined'
-                                ? 'bg-rose-500/15 text-rose-300'
-                                : 'bg-amber-500/15 text-amber-300'
-                          }`}
-                        >
-                          {tx.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {history.transactions.slice(0, 8).map((tx) => {
+                    const inv = (tx.method_details as Record<string, any> | undefined)?.invoice;
+                    const refunded = tx.plan_id === 'starter' && tx.status === 'succeeded' && (inv?.refunded_cents ?? 100) > 0;
+                    return (
+                      <tr key={tx.id} className="border-t border-white/[0.05] text-slate-300">
+                        <td className="px-3 py-2 font-mono text-slate-200">{tx.invoice_number}</td>
+                        <td className="px-3 py-2 capitalize">
+                          {tx.plan_id} · <span className="text-slate-400">{tx.billing_cycle}</span>
+                        </td>
+                        <td className="px-3 py-2">{formatTransactionMethodLabel(tx)}</td>
+                        <td className="px-3 py-2 text-right font-mono">{fmtMoney(tx.amount_cents, tx.currency)}</td>
+                        <td className="px-3 py-2">
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                              tx.status === 'succeeded'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : tx.status === 'declined'
+                                  ? 'bg-rose-500/15 text-rose-300'
+                                  : 'bg-amber-500/15 text-amber-300'
+                            }`}
+                          >
+                            {refunded ? 'Verified · Refunded' : tx.status}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInvoice(tx)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10.5px] font-medium text-sky-300 hover:bg-white/[0.1]"
+                          >
+                            <FileText className="h-3 w-3" />
+                            Invoice
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </div>
+      )}
+
+      {selectedInvoice && (
+        <InvoiceModal transaction={selectedInvoice} onClose={() => setSelectedInvoice(null)} />
       )}
     </div>
   );

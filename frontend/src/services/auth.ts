@@ -9,7 +9,15 @@ export interface AuthUser {
   id: string;
   username: string;
   email?: string;
+  email_verified?: boolean;
   admin: boolean;
+}
+
+export interface OtpSendResponse {
+  status: 'otp_sent';
+  email: string;
+  expires_in_seconds: number;
+  resend_after_seconds: number;
 }
 
 export interface UserSubscription {
@@ -123,6 +131,17 @@ export const verifySession = async (): Promise<boolean> => {
   }
 };
 
+const postAuthJson = async <T>(url: string, body: Record<string, unknown>): Promise<T> => {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+  return data as T;
+};
+
 export const signIn = async (
   mode: 'login' | 'register',
   identifier: string,
@@ -132,13 +151,30 @@ export const signIn = async (
   const payload = mode === 'register'
     ? { username: identifier, password, email: email?.trim() || undefined }
     : { username: identifier, password };
-  const res = await fetch(`/auth/${mode}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `Sign-in failed (${res.status})`);
+  const data = await postAuthJson<{ token: string; user: AuthUser }>(`/auth/${mode}`, payload);
   save({ token: data.token, user: data.user });
-  return data.user as AuthUser;
+  return data.user;
+};
+
+export const requestSignupOtp = (
+  username: string,
+  password: string,
+  email: string
+): Promise<OtpSendResponse> =>
+  postAuthJson<OtpSendResponse>('/auth/register/request-otp', {
+    username,
+    password,
+    email: email.trim(),
+  });
+
+export const resendSignupOtp = (email: string): Promise<OtpSendResponse> =>
+  postAuthJson<OtpSendResponse>('/auth/register/resend-otp', { email: email.trim() });
+
+export const verifySignupOtp = async (email: string, otp: string): Promise<AuthUser> => {
+  const data = await postAuthJson<{ token: string; user: AuthUser }>('/auth/register/verify-otp', {
+    email: email.trim(),
+    otp: otp.trim(),
+  });
+  save({ token: data.token, user: data.user });
+  return data.user;
 };

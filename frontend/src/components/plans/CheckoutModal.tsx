@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  FileText,
   KeyRound,
   Landmark,
   Layers,
@@ -27,30 +28,36 @@ import {
   confirmBilling3ds,
   detectCardBrand,
   failBillingCheckout,
+  fmtDateShort,
   fmtMoney,
   formatCardNumberInput,
   formatTransactionMethodLabel,
   getBillingConfig,
+  getBillingPreview,
   getBillingTransaction,
   isValidUpiVpa,
   loadRazorpayCheckoutScript,
   submitBillingCheckout,
+  submitEnterpriseInquiry,
   tokenizeDemoCardInBrowser,
   verifyRazorpayPayment,
   type BillingConfig,
   type BillingCycle,
   type BillingMode,
   type BillingTransaction,
+  type CheckoutQuote,
   type CheckoutResponse,
   type CurrencyCode,
   type PaymentMethodId,
   type PlanSummary,
 } from '../../services/plans';
 import { getUser } from '../../services/auth';
+import { InvoiceModal } from './InvoiceModal';
 
 interface CheckoutModalProps {
   plan: PlanSummary;
   initialCycle?: BillingCycle;
+  initialCurrency?: CurrencyCode;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -101,6 +108,7 @@ const CHALLENGE_TITLES: Record<string, { title: string; subtitle: string }> = {
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   plan,
   initialCycle = 'monthly',
+  initialCurrency = 'INR',
   onClose,
   onSuccess,
 }) => {
@@ -108,8 +116,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [config, setConfig] = useState<BillingConfig | null>(null);
   const [mode, setMode] = useState<BillingMode>('demo');
   const [cycle, setCycle] = useState<BillingCycle>(initialCycle);
-  const [currency, setCurrency] = useState<CurrencyCode>(plan.id === 'starter' ? 'INR' : 'INR');
+  const [currency, setCurrency] = useState<CurrencyCode>(initialCurrency);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('card');
+  const [quote, setQuote] = useState<CheckoutQuote | null>(null);
+  const [showInvoice, setShowInvoice] = useState(false);
 
   // Card demo fields
   const [selectedPreset, setSelectedPreset] = useState<string>('tok_demo_visa_4242');
@@ -129,10 +139,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   // Live Razorpay prefill & options
   const [customerEmail, setCustomerEmail] = useState(signedIn?.email || '');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [autoRenew, setAutoRenew] = useState(false);
+  const [autoRenew, setAutoRenew] = useState(true);
+
+  // Enterprise Contact Sales form fields
+  const [entName, setEntName] = useState(signedIn?.username || '');
+  const [entEmail, setEntEmail] = useState(signedIn?.email || '');
+  const [entCompany, setEntCompany] = useState('');
+  const [entPhone, setEntPhone] = useState('');
+  const [entTeamSize, setEntTeamSize] = useState('10-50');
+  const [entNotes, setEntNotes] = useState('');
+  const [entId, setEntId] = useState('');
 
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState('');
+  const [redirectNotice, setRedirectNotice] = useState('');
   const [error, setError] = useState('');
   const [challenge, setChallenge] = useState<{
     id: string;
@@ -159,18 +179,33 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   }, []);
 
   const isStarterTrial = plan.id === 'starter';
-  const effectiveCurrency: CurrencyCode = isStarterTrial ? 'INR' : currency;
+  const effectiveCurrency: CurrencyCode = currency;
+
+  useEffect(() => {
+    if (plan.id === 'enterprise') return;
+    getBillingPreview({
+      plan_id: plan.id,
+      billing_cycle: isStarterTrial ? 'trial_7d' : cycle,
+      currency: effectiveCurrency,
+      payment_method: paymentMethod === 'all' ? 'card' : paymentMethod,
+      auto_renew: autoRenew,
+    }).then((q) => {
+      if (q) setQuote(q);
+    });
+  }, [plan.id, isStarterTrial, cycle, effectiveCurrency, paymentMethod, autoRenew]);
+
   const priceSpec = config?.plan_pricing?.[plan.id];
 
   const monthlyCents =
     effectiveCurrency === 'INR'
       ? (priceSpec?.inr_monthly_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 849900 : 249900))
-      : (priceSpec?.monthly_cents ?? plan.monthly_price_cents ?? (plan.id === 'business' ? 9900 : 2900));
+      : (priceSpec?.monthly_cents ?? plan.monthly_price_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 9900 : 2900));
   const annualCents =
     effectiveCurrency === 'INR'
       ? (priceSpec?.inr_annual_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 8159900 : 2399900))
-      : (priceSpec?.annual_cents ?? plan.annual_price_cents ?? (plan.id === 'business' ? 94800 : 27600));
-  const amountCents = isStarterTrial ? monthlyCents : cycle === 'annual' ? annualCents : monthlyCents;
+      : (priceSpec?.annual_cents ?? plan.annual_price_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 94800 : 27600));
+  const subtotalFallback = isStarterTrial ? 100 : cycle === 'annual' ? annualCents : monthlyCents;
+  const amountCents = quote ? quote.total_cents : subtotalFallback;
   const brand = detectCardBrand(cardNumber);
 
   const availableMethods: PaymentMethodId[] =
@@ -353,6 +388,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           auto_renew: autoRenew,
         });
 
+        if (res.status === 'redirect_demo' || res.redirect_to_demo) {
+          setMode('demo');
+          setPaymentMethod((m) => (m === 'all' ? 'card' : m));
+          setRedirectNotice(
+            res.message ||
+              'Razorpay API keys are not set yet — redirected to Demo payment check so you can preview tax, proration, tokenization & invoice.',
+          );
+          setBusy(false);
+          return;
+        }
+
         if (res.status === 'psp_unconfigured') {
           setLivePreview(res);
           setBusy(false);
@@ -421,6 +467,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         plan_id: plan.id,
         billing_cycle: isStarterTrial ? 'trial_7d' : cycle,
         billing_mode: 'demo',
+        customer_email: customerEmail.trim(),
+        auto_renew: autoRenew,
         ...extraPayload,
       });
 
@@ -525,17 +573,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </button>
         </div>
 
-        {/* Enterprise Contact Flow */}
+        {/* Enterprise Contact Form (stored in SQLite enterprise_inquiries) */}
         {plan.id === 'enterprise' ? (
           <div className="mt-4 space-y-4">
             {enterpriseSent ? (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-200 space-y-2">
                 <div className="flex items-center gap-2 font-semibold text-sm text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" />
-                  Enterprise Request Logged
+                  Inquiry Submitted
                 </div>
                 <p>
-                  Custom SSO, private VPC deployment, and dedicated capacity contracts are provisioned via invoice/PO.
+                  Thank you! Your request has been saved{entId ? ` (Ref: ${entId})` : ''}. Someone from our team will reach out to you within <strong>48 hours</strong>.
                 </p>
                 <button
                   type="button"
@@ -546,17 +594,112 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="space-y-3 text-xs text-slate-300">
-                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1.5">
+              <form
+                onSubmit={async (ev) => {
+                  ev.preventDefault();
+                  setError('');
+                  setBusy(true);
+                  try {
+                    const out = await submitEnterpriseInquiry({
+                      full_name: entName.trim(),
+                      work_email: entEmail.trim(),
+                      company_name: entCompany.trim(),
+                      phone: entPhone.trim(),
+                      team_size: entTeamSize,
+                      notes: entNotes.trim(),
+                    });
+                    setEntId(out.inquiry?.id || '');
+                    setEnterpriseSent(true);
+                  } catch (err: any) {
+                    setError(err?.message || 'Could not submit inquiry.');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="space-y-3 text-xs text-slate-300"
+              >
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-1">
                   <div className="flex items-center gap-2 font-semibold text-slate-100">
                     <Building2 className="h-4 w-4 text-fuchsia-300" />
-                    Included in Enterprise
+                    Contact Enterprise Sales
                   </div>
-                  <p className="text-slate-400">
-                    Unlimited agents & seats, SAML SSO/SCIM, full audit export, custom SLA, and invoice/wire billing.
+                  <p className="text-[11px] text-slate-400">
+                    Unlimited agents &amp; seats, SAML SSO/SCIM, private VPC deployment, custom SLA &amp; invoice/PO billing.
                   </p>
                 </div>
-                <div className="flex justify-end gap-2">
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-slate-300">Full Name *</span>
+                    <input
+                      required
+                      value={entName}
+                      onChange={(e) => setEntName(e.target.value)}
+                      placeholder="Alex Verma"
+                      className="h-9 w-full rounded-lg border border-white/10 bg-studio-surface px-2.5 text-xs text-slate-100 focus:border-fuchsia-400 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-slate-300">Work Email *</span>
+                    <input
+                      type="email"
+                      required
+                      value={entEmail}
+                      onChange={(e) => setEntEmail(e.target.value)}
+                      placeholder="alex@company.com"
+                      className="h-9 w-full rounded-lg border border-white/10 bg-studio-surface px-2.5 text-xs text-slate-100 focus:border-fuchsia-400 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-slate-300">Company Name *</span>
+                    <input
+                      required
+                      value={entCompany}
+                      onChange={(e) => setEntCompany(e.target.value)}
+                      placeholder="Acme Labs"
+                      className="h-9 w-full rounded-lg border border-white/10 bg-studio-surface px-2.5 text-xs text-slate-100 focus:border-fuchsia-400 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-slate-300">Team Size / Phone</span>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={entTeamSize}
+                        onChange={(e) => setEntTeamSize(e.target.value)}
+                        className="h-9 w-24 rounded-lg border border-white/10 bg-studio-surface px-2 text-xs text-slate-100"
+                      >
+                        {['10-50', '50-200', '200-1000', '1000+'].map((sz) => (
+                          <option key={sz} value={sz}>{sz}</option>
+                        ))}
+                      </select>
+                      <input
+                        value={entPhone}
+                        onChange={(e) => setEntPhone(e.target.value)}
+                        placeholder="+91 / Phone"
+                        className="h-9 flex-1 min-w-0 rounded-lg border border-white/10 bg-studio-surface px-2.5 text-xs text-slate-100 focus:border-fuchsia-400 focus:outline-none"
+                      />
+                    </div>
+                  </label>
+                </div>
+
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-slate-300">Requirements (optional)</span>
+                  <textarea
+                    rows={2}
+                    value={entNotes}
+                    onChange={(e) => setEntNotes(e.target.value)}
+                    placeholder="Private VPC, SSO/SCIM, compliance, estimated monthly volume…"
+                    className="w-full resize-none rounded-lg border border-white/10 bg-studio-surface p-2.5 text-xs text-slate-100 focus:border-fuchsia-400 focus:outline-none"
+                  />
+                </label>
+
+                {error && (
+                  <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {error}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={onClose}
@@ -565,14 +708,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     Cancel
                   </button>
                   <button
-                    type="button"
-                    onClick={() => setEnterpriseSent(true)}
-                    className="rounded-xl bg-fuchsia-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-fuchsia-300"
+                    type="submit"
+                    disabled={busy}
+                    className="inline-flex items-center gap-2 rounded-xl bg-fuchsia-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-fuchsia-300 disabled:opacity-50"
                   >
-                    Request Custom Quote
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Submit Request
                   </button>
                 </div>
-              </div>
+              </form>
             )}
           </div>
         ) : completedTx ? (
@@ -584,9 +728,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <div>
                   <div className="text-sm font-semibold">{plan.name} plan is now active</div>
                   <div className="text-[11px] text-emerald-200/80">
-                    {completedTx.mode === 'demo'
-                      ? 'Simulated Demo Payment — no real charge occurred.'
-                      : 'Cryptographically verified via Razorpay & HMAC.'}
+                    {isStarterTrial
+                      ? `Tokenization verify (${fmtMoney(completedTx.amount_cents, completedTx.currency)}) completed & auto-refunded.`
+                      : completedTx.mode === 'demo'
+                        ? 'Simulated Demo Payment — no real charge occurred.'
+                        : 'Cryptographically verified via Razorpay & HMAC.'}
                   </div>
                 </div>
               </div>
@@ -606,8 +752,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <dd className="text-slate-100">{formatTransactionMethodLabel(completedTx)}</dd>
                 </div>
                 <div>
-                  <dt className="text-slate-400">Status</dt>
-                  <dd className="font-semibold uppercase text-emerald-300">{completedTx.status}</dd>
+                  <dt className="text-slate-400">
+                    {isStarterTrial ? 'Trial Ends' : 'Next Renewal'}
+                  </dt>
+                  <dd className="text-slate-100">
+                    {fmtDateShort(
+                      ((completedTx.method_details as any)?.invoice?.next_renewal_at as number | undefined) ??
+                        completedTx.created_at + (isStarterTrial ? 7 : completedTx.billing_cycle === 'annual' ? 365 : 30) * 86400,
+                    )}
+                  </dd>
                 </div>
                 {completedTx.psp_payment_id && (
                   <div className="col-span-2">
@@ -617,14 +770,24 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 )}
               </dl>
             </div>
-            <button
-              type="button"
-              onClick={onSuccess}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-400 py-2.5 text-sm font-semibold text-[#05222E] hover:bg-sky-300 transition-colors"
-            >
-              <Receipt className="h-4 w-4" />
-              Continue with {plan.name}
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => setShowInvoice(true)}
+                className="flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-100 hover:bg-white/[0.12] transition-colors"
+              >
+                <FileText className="h-4 w-4 text-sky-400" />
+                View Full Tax Invoice
+              </button>
+              <button
+                type="button"
+                onClick={onSuccess}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-400 py-2.5 text-xs sm:text-sm font-semibold text-[#05222E] hover:bg-sky-300 transition-colors"
+              >
+                <Receipt className="h-4 w-4" />
+                Continue with {plan.name}
+              </button>
+            </div>
           </div>
         ) : challenge ? (
           /* Demo Challenge / OTP / UPI Collect Approval View */
@@ -711,10 +874,29 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
             {/* Starter Banner OR Billing Cycle + Currency Selector */}
             {isStarterTrial ? (
-              <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
-                <div className="font-semibold text-sky-300">First 7 Days Free (₹0 Plan Fee)</div>
-                <div className="mt-0.5 text-[11px] text-slate-300">
-                  A refundable <strong>{fmtMoney(amountCents, 'INR')}</strong> verification payment confirms your payment method before launching the 7-day Starter trial.
+              <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-sky-300">
+                    First 7 Days Free ({effectiveCurrency === 'INR' ? '₹0' : '$0'} Plan Fee)
+                  </div>
+                  <div className="flex items-center gap-1 rounded-lg bg-black/30 p-0.5">
+                    {(['INR', 'USD'] as CurrencyCode[]).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setCurrency(c)}
+                        className={`rounded-md px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                          effectiveCurrency === c ? 'bg-sky-400 text-[#05222E]' : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {c === 'INR' ? '₹ INR' : '$ USD'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  A <strong>{fmtMoney(amountCents, effectiveCurrency)}</strong> card/UPI tokenization hold is charged &amp;{' '}
+                  <strong className="text-emerald-300">auto-refunded immediately</strong> after verification.
                 </div>
               </div>
             ) : (
@@ -764,6 +946,73 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* Redirect notice if Live Razorpay fell back to Demo */}
+            {redirectNotice && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                {redirectNotice}
+              </div>
+            )}
+
+            {/* Itemized Quote Breakdown: Annual Discount, Upgrade/Downgrade Proration, Tax & Auto-Renewal */}
+            {quote && (
+              <div className="rounded-xl border border-white/10 bg-black/25 p-3 space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between text-slate-300">
+                  <span>
+                    {isStarterTrial
+                      ? '7-Day Starter Trial Fee'
+                      : `${plan.name} (${cycle === 'annual' ? '12 months' : '1 month'})`}
+                  </span>
+                  <span className="font-mono">{fmtMoney(quote.base_cents, effectiveCurrency)}</span>
+                </div>
+                {quote.annual_discount_cents > 0 && (
+                  <div className="flex items-center justify-between text-emerald-300">
+                    <span>Annual Discount (-{quote.annual_discount_pct}%)</span>
+                    <span className="font-mono">−{fmtMoney(quote.annual_discount_cents, effectiveCurrency)}</span>
+                  </div>
+                )}
+                {quote.proration_credit_cents > 0 && (
+                  <div className="flex items-center justify-between text-emerald-300 capitalize">
+                    <span>{quote.change_type} Proration Credit ({quote.previous_plan_id})</span>
+                    <span className="font-mono">−{fmtMoney(quote.proration_credit_cents, effectiveCurrency)}</span>
+                  </div>
+                )}
+                {quote.verification_fee_cents > 0 && (
+                  <div className="flex items-center justify-between text-amber-200">
+                    <span>Card Tokenization Hold (Auto-Refunded)</span>
+                    <span className="font-mono">{fmtMoney(quote.verification_fee_cents, effectiveCurrency)}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>{quote.tax_label}</span>
+                  <span className="font-mono">{fmtMoney(quote.tax_cents, effectiveCurrency)}</span>
+                </div>
+                <div className="flex items-center justify-between border-t border-white/10 pt-1.5 font-semibold text-slate-100">
+                  <span>{isStarterTrial ? 'Due Today (Refundable Verify)' : 'Total Due Today'}</span>
+                  <span className="font-mono text-xs">{fmtMoney(quote.total_cents, effectiveCurrency)}</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10.5px] text-slate-400">
+                  <span>
+                    {isStarterTrial
+                      ? `Trial ends ${fmtDateShort(quote.next_renewal_at)}`
+                      : autoRenew
+                        ? `Auto-renews on ${fmtDateShort(quote.next_renewal_at)}`
+                        : `Active until ${fmtDateShort(quote.next_renewal_at)} (no auto-renew)`}
+                  </span>
+                  {!isStarterTrial && (
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={autoRenew}
+                        onChange={(e) => setAutoRenew(e.target.checked)}
+                        className="rounded border-white/20 bg-studio-surface text-sky-400"
+                      />
+                      <span>Auto-renew</span>
+                    </label>
+                  )}
                 </div>
               </div>
             )}
@@ -1226,7 +1475,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 {mode === 'live'
-                  ? `Pay ${fmtMoney(amountCents, effectiveCurrency)} with Razorpay`
+                  ? config?.psp_configured
+                    ? `Pay ${fmtMoney(amountCents, effectiveCurrency)} with Razorpay`
+                    : `Continue via Razorpay (${fmtMoney(amountCents, effectiveCurrency)})`
                   : isStarterTrial
                     ? `Verify & Pay ${fmtMoney(amountCents, effectiveCurrency)} (Demo)`
                     : `Pay ${fmtMoney(amountCents, effectiveCurrency)} (Demo)`}
@@ -1235,6 +1486,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </form>
         )}
       </div>
+      {showInvoice && completedTx && (
+        <InvoiceModal transaction={completedTx} onClose={() => setShowInvoice(false)} />
+      )}
     </div>
   );
 };

@@ -111,11 +111,51 @@ async def stop_run(body: dict = Body(default_factory=dict)):
 # --- accounts ------------------------------------------------------------------------------------
 @router.get("/auth/config")
 async def auth_config():
-    return {"auth": auth_enabled()}
+    return {
+        "auth": auth_enabled(),
+        "email_otp_required": auth.email_otp_required(),
+    }
+
+
+@router.post("/auth/register/request-otp")
+async def auth_register_request_otp(body: dict = Body(...)):
+    try:
+        return auth.request_signup_otp(
+            str(body.get("username", "")),
+            str(body.get("password", "")),
+            str(body.get("email") or ""),
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/auth/register/resend-otp")
+async def auth_register_resend_otp(body: dict = Body(...)):
+    try:
+        return auth.resend_signup_otp(str(body.get("email") or ""))
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/auth/register/verify-otp")
+async def auth_register_verify_otp(body: dict = Body(...)):
+    try:
+        user = auth.verify_signup_otp(
+            str(body.get("email") or ""),
+            str(body.get("otp") or ""),
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+    return {"token": auth.issue_token(user), "user": user}
 
 
 @router.post("/auth/register")
 async def auth_register(body: dict = Body(...)):
+    if auth.email_otp_required():
+        raise HTTPException(
+            400,
+            "Email OTP verification is required. Start signup via /auth/register/request-otp.",
+        )
     try:
         user = auth.register(
             str(body.get("username", "")),
@@ -199,6 +239,63 @@ async def billing_history():
     if not uid:
         raise HTTPException(401, "Signed-in user context required")
     return billing.get_billing_history(uid)
+
+
+@router.get("/api/billing/preview")
+async def billing_preview(
+    plan_id: str,
+    billing_cycle: str = "monthly",
+    currency: str = "",
+    payment_method: str = "card",
+    auto_renew: bool = True,
+):
+    """Server-calculated pricing breakdown: annual 20% discount, upgrade/downgrade proration, tax & renewal date."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.calculate_checkout_quote(
+            user_id=uid,
+            plan_id=plan_id,
+            billing_cycle=billing_cycle,
+            currency=currency,
+            payment_method=payment_method,
+            auto_renew=auto_renew,
+        )
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/auto-renew")
+async def billing_auto_renew(body: dict = Body(...)):
+    """Toggle subscription auto-renewal flag cleanly."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    return billing.toggle_auto_renew(uid, bool(body.get("auto_renew", True)))
+
+
+@router.post("/api/billing/enterprise-inquiry")
+async def billing_enterprise_inquiry(body: dict = Body(...)):
+    """Submit Enterprise Contact Sales form and store details in SQLite."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.submit_enterprise_inquiry(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.get("/api/billing/enterprise-inquiry")
+async def billing_enterprise_inquiries():
+    """List Enterprise inquiries submitted by this account."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    from .db import BillingRepository
+
+    return {"inquiries": BillingRepository.list_enterprise_inquiries(user_id=uid)}
 
 
 @router.post("/api/billing/checkout")
