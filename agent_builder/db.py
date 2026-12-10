@@ -78,6 +78,16 @@ def close_connections() -> None:
     _local.connection_gen = -1
 
 
+def _ensure_user_rbac_columns(conn: sqlite3.Connection) -> None:
+    """Idempotent schema migration adding org_id and role columns for RBAC."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "org_id" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default';")
+    if "role" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';")
+    conn.execute("UPDATE users SET role = 'admin' WHERE is_admin = 1 AND role != 'admin';")
+
+
 def _ensure_billing_columns(conn: sqlite3.Connection) -> None:
     """Idempotent schema migration for existing SQLite DBs."""
     migrations = {
@@ -115,11 +125,14 @@ def init_db() -> None:
                     password_hash TEXT NOT NULL,
                     salt TEXT NOT NULL DEFAULT '',
                     is_admin INTEGER NOT NULL DEFAULT 0,
+                    role TEXT NOT NULL DEFAULT 'user',
+                    org_id TEXT NOT NULL DEFAULT 'default',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
                 """
             )
+            _ensure_user_rbac_columns(conn)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS subscriptions (
@@ -385,20 +398,38 @@ class UserRepository:
         password_hash: str,
         salt: str = "",
         is_admin: bool = False,
+        org_id: str = "default",
+        role: str | None = None,
         created_at: float | None = None,
     ) -> dict[str, Any]:
         init_db()
         now = time.time()
         created = created_at if created_at is not None else now
+        resolved_role = (role or ("admin" if is_admin else "user")).strip().lower()
+        if resolved_role not in ("admin", "user"):
+            resolved_role = "admin" if is_admin else "user"
+        resolved_org = (org_id or "default").strip() or "default"
+        resolved_is_admin = 1 if (is_admin or resolved_role == "admin") else 0
         conn = get_connection()
         with _db_lock:
             with conn:
                 conn.execute(
                     """
-                    INSERT INTO users (id, username, email, password_hash, salt, is_admin, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO users (id, username, email, password_hash, salt, is_admin, role, org_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (user_id, username.strip(), email.strip(), password_hash, salt, 1 if is_admin else 0, created, now),
+                    (
+                        user_id,
+                        username.strip(),
+                        email.strip(),
+                        password_hash,
+                        salt,
+                        resolved_is_admin,
+                        resolved_role,
+                        resolved_org,
+                        created,
+                        now,
+                    ),
                 )
         user = UserRepository.get_by_id(user_id)
         if user is None:

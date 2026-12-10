@@ -433,7 +433,7 @@ def required_scope_for(method: str, path: str) -> str:
         return "media:read" if m == "GET" else "media:write"
     if p.startswith("/v1/web-search"):
         return "modules:read" if m == "GET" else "modules:invoke"
-    if p.startswith("/v1/me") or p.startswith("/v1/plan") or p.startswith("/v1/settings"):
+    if p.startswith("/v1/me") or p.startswith("/v1/plan") or p.startswith("/v1/settings") or p.startswith("/v1/admin/models"):
         return "settings:read" if m == "GET" else "settings:write"
 
     # Existing Studio / ADK / Module / Directory / Connector routes

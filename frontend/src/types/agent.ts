@@ -392,8 +392,8 @@ export interface BuilderModelOption {
   description: string;
 }
 
-/** Which model serves a user's Builder: the platform default, or their own saved override. */
-export type ModelMode = 'default' | 'custom';
+/** Which model serves a user's Builder: Tectonic default, Tectonic chosen (auto-routed), or User chosen. */
+export type ModelMode = 'default' | 'tectonic_chosen' | 'custom';
 
 /** A user's one saved override (GET /studio/settings). Their key is never returned, only its first characters. */
 export interface CustomModelOverride {
@@ -436,6 +436,9 @@ export interface StudioSettings {
   /** Keys are server-wide: only admins may change them. Any user may pick their own model. */
   can_edit_keys?: boolean;
   default_model?: string;
+  /** Admin-controlled allowlist and default used when 'tectonic_chosen' routing is active. */
+  allowed_models?: Array<{ model_id: string; provider: string; description: string }>;
+  registry_default_model?: string;
 }
 
 export interface ConversationSummary {
