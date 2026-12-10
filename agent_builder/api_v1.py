@@ -708,3 +708,33 @@ async def v1_custom_clear() -> dict[str, Any]:
 @v1_router.post("/settings/mode")
 async def v1_settings_mode(body: dict = Body(...)) -> dict[str, Any]:
     return await studio_api.studio_mode(body)
+
+
+@v1_router.get("/admin/models/registry")
+async def v1_get_model_registry(org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.get_model_registry(org_id=org_id)
+
+
+@v1_router.put("/admin/models/registry")
+async def v1_replace_model_registry(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.replace_model_registry(body)
+
+
+@v1_router.post("/admin/models/registry")
+async def v1_upsert_model_registry(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.upsert_model_registry_entry(body)
+
+
+@v1_router.delete("/admin/models/registry/{model_id:path}")
+async def v1_delete_model_registry(model_id: str, org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.delete_model_registry_entry(model_id, org_id=org_id)
+
+
+@v1_router.post("/admin/models/registry/reset")
+async def v1_reset_model_registry(body: dict = Body(default_factory=dict)) -> dict[str, Any]:
+    return await studio_api.reset_model_registry(body)
+
+
+@v1_router.get("/admin/models/routing-logs")
+async def v1_model_routing_logs(org_id: str | None = None, limit: int = 50) -> dict[str, Any]:
+    return await studio_api.get_model_routing_logs(org_id=org_id, limit=limit)

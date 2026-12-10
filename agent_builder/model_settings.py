@@ -118,7 +118,8 @@ CATALOGUE = [
 ]
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,120}$")
 _KEY_CHARS = re.compile(r"^[A-Za-z0-9._\-]{8,512}$")  # catches pasted junk; the provider check is the real test
-MODES = ("default", "custom")
+MODES = ("default", "tectonic_chosen", "custom")
+_MODE_ALIASES = {"auto": "tectonic_chosen", "tectonic": "tectonic_chosen", "tectonic-chosen": "tectonic_chosen"}
 LOCAL_ACCOUNT = "local"  # the single account of a Studio running without sign-in
 
 
@@ -238,11 +239,19 @@ def _read_store() -> dict:
 
 
 def _normalize(entry) -> dict | None:
-    """One account's entry; an older file stored just the chosen model name (it was always active)."""
+    """One account's entry; older files stored just a model string (treated as custom override)."""
     if isinstance(entry, str) and entry:
         return {"mode": "custom", "custom": {"model": entry, "provider": provider_of(entry)}}
-    if isinstance(entry, dict) and isinstance(entry.get("custom"), dict) and entry["custom"].get("model"):
-        return {"mode": entry.get("mode") if entry.get("mode") in MODES else "default", "custom": entry["custom"]}
+    if isinstance(entry, dict):
+        raw_mode = str(entry.get("mode") or "default").strip().lower()
+        mode = _MODE_ALIASES.get(raw_mode, raw_mode)
+        if mode not in MODES:
+            mode = "default"
+        custom = entry.get("custom") if isinstance(entry.get("custom"), dict) and entry["custom"].get("model") else None
+        if custom is not None:
+            return {"mode": mode, "custom": custom}
+        if mode == "tectonic_chosen":
+            return {"mode": "tectonic_chosen"}
     return None
 
 
@@ -290,11 +299,27 @@ def _invalidate(account: str) -> None:
     _errors.pop(account, None)
 
 
-def _user_choice() -> tuple[BaseLlm, str] | None:
-    """The calling account's override for this model call (None: the platform default)."""
+def effective_mode() -> str:
+    """Active mode for the current account: 'default' (Tectonic default), 'tectonic_chosen', or 'custom' (User chosen)."""
     account = _account()
     if not account:
-        return None
+        return "default"
+    entry = _entry(account)
+    return entry["mode"] if entry else "default"
+
+
+def has_active_custom_override() -> bool:
+    """True if the active account explicitly enabled a personal custom BYOK override."""
+    account = _account()
+    if not account:
+        return False
+    entry = _entry(account)
+    if not entry or entry["mode"] != "custom":
+        return False
+    return _user_choice_custom_only(account) is not None
+
+
+def _user_choice_custom_only(account: str) -> tuple[BaseLlm, str] | None:
     if account not in _choices:
         entry = _entry(account)
         if not entry or entry["mode"] != "custom":
@@ -308,6 +333,25 @@ def _user_choice() -> tuple[BaseLlm, str] | None:
     return _choices[account]
 
 
+def _user_choice() -> tuple[BaseLlm, str] | None:
+    """The calling account's override, else dynamic per-task routed model, else None (platform default)."""
+    account = _account()
+    if account:
+        custom = _user_choice_custom_only(account)
+        if custom is not None:
+            return custom
+
+    try:
+        from .model_router import current_routed_model
+
+        routed = current_routed_model()
+        if routed is not None:
+            return routed
+    except Exception:
+        pass
+    return None
+
+
 MODEL.set_resolver(_user_choice)
 
 
@@ -317,7 +361,7 @@ def status(admin: bool = True) -> dict:
     entry = _entry(account) if account else None
     mode = entry["mode"] if entry else "default"
     custom = None
-    if entry:
+    if entry and isinstance(entry.get("custom"), dict):
         slot = entry["custom"]
         custom = {
             "model": slot["model"], "provider": slot.get("provider") or provider_of(slot["model"]),
@@ -328,6 +372,15 @@ def status(admin: bool = True) -> dict:
     overriding = bool(account and _choices.get(account))
     anthropic_key, google_key = os.getenv("ANTHROPIC_API_KEY", ""), _google_key()
     can_edit_default = admin and not _on_cloud_run()
+    try:
+        from . import auth, model_registry
+
+        user_rec = auth.get_user(account) if account and account != LOCAL_ACCOUNT else None
+        org_id = str((user_rec or {}).get("org_id") or "default")
+        registry_info = model_registry.get_registry(org_id)
+    except Exception:
+        registry_info = None
+
     return {
         "mode": mode,
         "model": model, "provider": provider_of(model),
@@ -342,6 +395,8 @@ def status(admin: bool = True) -> dict:
         "can_edit_keys": can_edit_default,  # older Studio builds read this name
         "default_managed_by": "studio" if not _on_cloud_run() else "deployment",
         "catalogue": _catalogue_for(account),
+        **({"allowed_models": registry_info["allowed_models"], "registry_default_model": registry_info["default_model"]}
+           if registry_info else {}),
         "has_anthropic_key": bool(anthropic_key), "anthropic_key_hint": _hint(anthropic_key),
         "has_google_key": bool(google_key), "google_key_hint": _hint(google_key),
     }
@@ -473,21 +528,27 @@ async def save_custom(model: str, api_key: str | None = None, admin: bool = True
 
 
 async def set_mode(mode: str, admin: bool = True) -> dict:
-    """Switch this account between the platform default and its saved override (the slot is kept)."""
+    """Switch this account between Tectonic default ('default'), Tectonic chosen ('tectonic_chosen'), or User chosen ('custom')."""
     account = _require_account()
-    mode = (mode or "").strip().lower()
+    raw_mode = (mode or "").strip().lower()
+    mode = _MODE_ALIASES.get(raw_mode, raw_mode)
     if mode not in MODES:
-        raise SettingsError("Mode must be 'default' or 'custom'.")
+        raise SettingsError("Mode must be 'default', 'tectonic_chosen', or 'custom'.")
     entry = _entry(account)
     if mode == "custom":
-        if not entry:
+        if not entry or not entry.get("custom"):
             raise SettingsError("Save a custom model first.")
         try:
             _build_custom(entry["custom"])  # refuse to activate an override that cannot run
         except Exception as exc:
             raise SettingsError(f"Your custom model cannot run: {exc}") from exc
-    if entry and entry["mode"] != mode:
-        _write_entry(account, {**entry, "mode": mode})
+    if entry and entry.get("custom"):
+        if entry["mode"] != mode:
+            _write_entry(account, {**entry, "mode": mode})
+    elif mode == "tectonic_chosen":
+        _write_entry(account, {"mode": "tectonic_chosen"})
+    elif entry is not None:
+        _write_entry(account, None)
     _invalidate(account)
     return status(admin)
 

@@ -96,12 +96,15 @@ def _sync_legacy_users_json(user: dict) -> None:
 
 
 def _public(user: dict) -> dict:
+    admin_flag = is_admin(user)
     return {
         "id": user["id"],
         "username": user["username"],
         "email": user.get("email", ""),
         "email_verified": bool(user.get("email_verified")),
-        "admin": is_admin(user),
+        "admin": admin_flag,
+        "role": "admin" if admin_flag else (str(user.get("role") or "user").strip().lower() or "user"),
+        "org_id": str(user.get("org_id") or "default").strip() or "default",
     }
 
 
@@ -115,7 +118,9 @@ def is_admin_username(username: str | None) -> bool:
 
 
 def is_admin(user: dict) -> bool:
-    """Admins (username containing 'admin', TECTONIC_ADMINS=alice,bob, or first account)."""
+    """Admins (username containing 'admin', role=='admin', TECTONIC_ADMINS=alice,bob, or first account)."""
+    if str(user.get("role") or "").strip().lower() == "admin":
+        return True
     uname = (user.get("username") or "").strip()
     if is_admin_username(uname):
         return True
@@ -123,6 +128,13 @@ def is_admin(user: dict) -> bool:
     if admins and uname.lower() in admins:
         return True
     return bool(user.get("is_admin") or user.get("admin") or user.get("first"))
+
+
+def require_admin(user: dict | None) -> dict:
+    """Verify the authenticated user holds the organization admin role."""
+    if not user or not is_admin(user):
+        raise PermissionError("Organization admin role required for this action.")
+    return user
 
 
 def _validate_signup_inputs(
@@ -167,6 +179,8 @@ def _finalize_user_creation(
     pw_hash: str,
     salt: str,
     email_verified: bool,
+    org_id: str = "default",
+    role: str | None = None,
 ) -> dict:
     init_db()
     with _lock:
@@ -176,7 +190,7 @@ def _finalize_user_creation(
             raise AuthError("An account with that email already exists.")
 
         is_first = UserRepository.count() == 0
-        is_admin_user = is_first or is_admin_username(clean_username)
+        is_admin_user = is_first or is_admin_username(clean_username) or (str(role or "").strip().lower() == "admin")
         user_id = f"u_{secrets.token_hex(6)}"
 
         user = UserRepository.create(
@@ -186,6 +200,8 @@ def _finalize_user_creation(
             password_hash=pw_hash,
             salt=salt,
             is_admin=is_admin_user,
+            org_id=org_id,
+            role="admin" if is_admin_user else "user",
             email_verified=email_verified,
         )
         SubscriptionRepository.create_starter(user_id)
@@ -201,7 +217,15 @@ def _finalize_user_creation(
     return _public(user)
 
 
-def register(username: str, password: str, email: str | None = None, *, email_verified: bool = False) -> dict:
+def register(
+    username: str,
+    password: str,
+    email: str | None = None,
+    *,
+    email_verified: bool = False,
+    org_id: str = "default",
+    role: str | None = None,
+) -> dict:
     clean_username, clean_email = _validate_signup_inputs(username, password, email, require_real_email=False)
     pw_hash = _hash_bcrypt(password)
     salt = secrets.token_bytes(16).hex()
@@ -211,6 +235,8 @@ def register(username: str, password: str, email: str | None = None, *, email_ve
         pw_hash=pw_hash,
         salt=salt,
         email_verified=email_verified,
+        org_id=org_id,
+        role=role,
     )
 
 
@@ -423,6 +449,8 @@ def issue_token(user: dict) -> str:
                 "username": user["username"],
                 "email": user.get("email", ""),
                 "admin": is_admin(user),
+                "role": "admin" if is_admin(user) else "user",
+                "org_id": user.get("org_id") or "default",
                 "exp": int(time.time()) + TOKEN_TTL_SECONDS,
                 "iat": int(time.time()),
             }
@@ -485,7 +513,8 @@ def _hydrate_user_from_claims(claims: dict[str, Any]) -> dict | None:
         return None
     username = str(claims.get("username") or user_id).strip() or user_id
     email = str(claims.get("email") or "").strip() or f"{user_id}@tectonic.local"
-    admin_flag = bool(claims.get("admin")) or is_admin_username(username)
+    admin_flag = bool(claims.get("admin")) or (str(claims.get("role") or "").lower() == "admin") or is_admin_username(username)
+    org_id = str(claims.get("org_id") or "default").strip() or "default"
     with _lock:
         existing = get_user(user_id)
         if existing is not None:
@@ -497,6 +526,8 @@ def _hydrate_user_from_claims(claims: dict[str, Any]) -> dict | None:
                 email=email,
                 password_hash="",
                 is_admin=admin_flag,
+                org_id=org_id,
+                role="admin" if admin_flag else "user",
             )
             SubscriptionRepository.create_starter(user_id)
             try:
