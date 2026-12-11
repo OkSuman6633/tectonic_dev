@@ -24,9 +24,10 @@ from typing import Any
 
 import bcrypt
 
-from . import email_otp
+from . import email_otp, rbac
 from .db import (
     EmailVerificationRepository,
+    OrganizationRepository,
     SubscriptionRepository,
     UserRepository,
     data_dir as _get_data_dir,
@@ -95,16 +96,36 @@ def _sync_legacy_users_json(user: dict) -> None:
         pass
 
 
+def _slugify_org_name(org_name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (org_name or "").strip().lower()).strip("-")
+    return slug[:32] or "org"
+
+
 def _public(user: dict) -> dict:
     admin_flag = is_admin(user)
+    raw_role = str(user.get("role") or ("admin" if admin_flag else "user")).strip().lower()
+    if raw_role not in ("super_admin", "org_admin", "admin", "employee", "user"):
+        raw_role = "admin" if admin_flag else "user"
+    org_id = str(user.get("org_id") or "default").strip() or "default"
+    status = str(user.get("status") or "active").strip().lower() or "active"
+    org_rec = None
+    try:
+        org_rec = OrganizationRepository.get_by_id(org_id)
+    except Exception:
+        org_rec = None
+    canonical_role = rbac.normalize_role({**user, "role": raw_role, "admin": admin_flag})
     return {
         "id": user["id"],
         "username": user["username"],
         "email": user.get("email", ""),
         "email_verified": bool(user.get("email_verified")),
         "admin": admin_flag,
-        "role": "admin" if admin_flag else (str(user.get("role") or "user").strip().lower() or "user"),
-        "org_id": str(user.get("org_id") or "default").strip() or "default",
+        "role": raw_role,
+        "rbac_role": canonical_role,
+        "org_id": org_id,
+        "org_name": (org_rec or {}).get("name") or org_id,
+        "status": status,
+        "permissions": rbac.permissions_for({**user, "role": raw_role, "admin": admin_flag, "status": status}),
     }
 
 
@@ -118,22 +139,24 @@ def is_admin_username(username: str | None) -> bool:
 
 
 def is_admin(user: dict) -> bool:
-    """Admins (username containing 'admin', role=='admin', TECTONIC_ADMINS=alice,bob, or first account)."""
-    if str(user.get("role") or "").strip().lower() == "admin":
-        return True
-    uname = (user.get("username") or "").strip()
-    if is_admin_username(uname):
-        return True
-    admins = {u.strip().lower() for u in os.getenv("TECTONIC_ADMINS", "").split(",") if u.strip()}
-    if admins and uname.lower() in admins:
-        return True
-    return bool(user.get("is_admin") or user.get("admin") or user.get("first"))
+    """Admins (super_admin, org_admin/admin, username containing 'admin', TECTONIC_ADMINS, or first account)."""
+    return rbac.is_org_admin(user)
 
 
-def require_admin(user: dict | None) -> dict:
-    """Verify the authenticated user holds the organization admin role."""
-    if not user or not is_admin(user):
-        raise PermissionError("Organization admin role required for this action.")
+def require_admin(user: dict | None, target_org_id: str | None = None) -> dict:
+    """Verify the authenticated user holds an active admin role (scoped to ``target_org_id`` if given)."""
+    if target_org_id is not None:
+        rbac.authorize(user, rbac.PERM_ORG_POLICY_WRITE, target_org_id)
+    else:
+        if not user or not rbac.is_active_user(user) or not is_admin(user):
+            raise PermissionError("Organization admin role required for this action.")
+    return user
+
+
+def require_super_admin(user: dict | None) -> dict:
+    """Verify the authenticated user is an active platform super_admin."""
+    if not user or not rbac.is_active_user(user) or not rbac.is_super_admin(user):
+        raise PermissionError("Platform super_admin role required for this action.")
     return user
 
 
@@ -181,6 +204,8 @@ def _finalize_user_creation(
     email_verified: bool,
     org_id: str = "default",
     role: str | None = None,
+    org_name: str | None = None,
+    status: str = "active",
 ) -> dict:
     init_db()
     with _lock:
@@ -189,9 +214,46 @@ def _finalize_user_creation(
         if UserRepository.get_by_email(clean_email):
             raise AuthError("An account with that email already exists.")
 
-        is_first = UserRepository.count() == 0
-        is_admin_user = is_first or is_admin_username(clean_username) or (str(role or "").strip().lower() == "admin")
         user_id = f"u_{secrets.token_hex(6)}"
+        clean_org_name = " ".join((org_name or "").strip().split())
+        resolved_org = (org_id or "default").strip() or "default"
+
+        if clean_org_name:
+            if len(clean_org_name) < 2 or len(clean_org_name) > 80:
+                raise AuthError("Organization name must be 2-80 characters.")
+            base_slug = _slugify_org_name(clean_org_name)
+            candidate_slug = base_slug
+            if OrganizationRepository.get_by_slug(candidate_slug) is not None:
+                candidate_slug = f"{base_slug}_{secrets.token_hex(2)}"
+            resolved_org = f"org_{candidate_slug}" if resolved_org == "default" else resolved_org
+            if OrganizationRepository.get_by_id(resolved_org) is None:
+                OrganizationRepository.create(
+                    org_id=resolved_org,
+                    name=clean_org_name,
+                    slug=candidate_slug,
+                    plan_tier="enterprise",
+                    status="active",
+                    owner_user_id=user_id,
+                )
+            explicit_role = (role or "org_admin").strip().lower()
+            is_admin_user = explicit_role in ("super_admin", "org_admin", "admin")
+            stored_role = explicit_role if explicit_role in ("super_admin", "org_admin", "admin", "employee", "user") else "org_admin"
+        else:
+            is_first = UserRepository.count() == 0
+            explicit_role = (role or "").strip().lower()
+            is_super = explicit_role == "super_admin" or rbac.is_super_admin_username(clean_username)
+            is_admin_user = (
+                is_first
+                or is_super
+                or is_admin_username(clean_username)
+                or explicit_role in ("super_admin", "org_admin", "admin")
+            )
+            if is_super:
+                stored_role = "super_admin"
+            elif explicit_role in ("org_admin", "admin", "employee", "user"):
+                stored_role = explicit_role
+            else:
+                stored_role = "admin" if is_admin_user else "user"
 
         user = UserRepository.create(
             user_id=user_id,
@@ -200,8 +262,9 @@ def _finalize_user_creation(
             password_hash=pw_hash,
             salt=salt,
             is_admin=is_admin_user,
-            org_id=org_id,
-            role="admin" if is_admin_user else "user",
+            org_id=resolved_org,
+            role=stored_role,
+            status=status,
             email_verified=email_verified,
         )
         SubscriptionRepository.create_starter(user_id)
@@ -225,6 +288,7 @@ def register(
     email_verified: bool = False,
     org_id: str = "default",
     role: str | None = None,
+    org_name: str | None = None,
 ) -> dict:
     clean_username, clean_email = _validate_signup_inputs(username, password, email, require_real_email=False)
     pw_hash = _hash_bcrypt(password)
@@ -237,7 +301,101 @@ def register(
         email_verified=email_verified,
         org_id=org_id,
         role=role,
+        org_name=org_name,
     )
+
+
+def register_enterprise(
+    username: str,
+    password: str,
+    org_name: str,
+    email: str | None = None,
+    *,
+    email_verified: bool = False,
+) -> dict:
+    """Provision a new enterprise organization and its founding ``org_admin`` account."""
+    if not (org_name or "").strip():
+        raise AuthError("Organization name is required for enterprise registration.")
+    return register(
+        username,
+        password,
+        email=email,
+        email_verified=email_verified,
+        role="org_admin",
+        org_name=org_name,
+    )
+
+
+def create_org_member(
+    actor: dict | None,
+    *,
+    username: str,
+    password: str,
+    email: str | None = None,
+    role: str = "employee",
+    org_id: str | None = None,
+) -> dict:
+    """Admin-only helper to provision an employee or co-admin strictly inside an authorized org."""
+    resolved_org = rbac.authorize(actor, rbac.PERM_ORG_MEMBERS_WRITE, org_id)
+    canonical_role = rbac.validate_role_assignment(actor, role)
+    clean_username, clean_email = _validate_signup_inputs(username, password, email, require_real_email=False)
+    pw_hash = _hash_bcrypt(password)
+    salt = secrets.token_bytes(16).hex()
+    return _finalize_user_creation(
+        clean_username=clean_username,
+        clean_email=clean_email,
+        pw_hash=pw_hash,
+        salt=salt,
+        email_verified=True,
+        org_id=resolved_org,
+        role=canonical_role,
+    )
+
+
+def update_org_member(
+    actor: dict | None,
+    *,
+    member_user_id: str,
+    role: str | None = None,
+    status: str | None = None,
+    target_org_id: str | None = None,
+) -> dict:
+    """Admin-only member role/status update with tenant boundary and last-admin protection."""
+    target = UserRepository.get_by_id(member_user_id)
+    if target is None:
+        raise AuthError("Member account not found.")
+    resolved_org = rbac.authorize(actor, rbac.PERM_ORG_MEMBERS_WRITE, target_org_id or target.get("org_id"))
+    if (target.get("org_id") or "default") != resolved_org:
+        raise PermissionError("Forbidden cross-organization access.")
+
+    if actor and str(actor.get("id")) == str(member_user_id) and status and status.strip().lower() == "disabled":
+        raise AuthError("You cannot disable your own signed-in administrator account.")
+
+    new_role: str | None = None
+    if role is not None:
+        new_role = rbac.validate_role_assignment(actor, role)
+    new_status: str | None = None
+    if status is not None:
+        cleaned_status = status.strip().lower()
+        if cleaned_status not in ("active", "disabled"):
+            raise AuthError("Member status must be 'active' or 'disabled'.")
+        new_status = cleaned_status
+
+    target_is_admin = rbac.is_org_admin(target)
+    will_lose_admin = (new_role is not None and new_role == rbac.ROLE_EMPLOYEE) or (new_status == "disabled")
+    if target_is_admin and will_lose_admin and UserRepository.count_active_admins_in_org(resolved_org) <= 1:
+        raise AuthError("Cannot demote or disable the last active administrator in this organization.")
+
+    updated = UserRepository.update_role_and_status(member_user_id, role=new_role, status=new_status)
+    if updated is None:
+        raise AuthError("Member account not found.")
+    return _public(updated)
+
+
+def list_org_members(actor: dict | None, *, org_id: str | None = None) -> list[dict]:
+    """List users belonging strictly to the authorized organization."""
+    resolved_org = rbac.authorize(actor, rbac.PERM_ORG_MEMBERS_READ, org_id)
+    return [_public(u) for u in UserRepository.list_by_org(resolved_org)]
 
 
 def email_otp_required() -> bool:
@@ -251,6 +409,7 @@ def _stage_and_send_otp(
     clean_username: str,
     pw_hash: str,
     salt: str,
+    org_name: str = "",
     existing_resend_after: float = 0.0,
 ) -> dict[str, Any]:
     now = time.time()
@@ -275,6 +434,7 @@ def _stage_and_send_otp(
         otp_hash=otp_hash,
         expires_at=now + email_otp.OTP_TTL_SECONDS,
         resend_after=now + email_otp.OTP_RESEND_COOLDOWN_SECONDS,
+        org_name=org_name,
     )
     return {
         "status": "otp_sent",
@@ -284,9 +444,12 @@ def _stage_and_send_otp(
     }
 
 
-def request_signup_otp(username: str, password: str, email: str) -> dict[str, Any]:
+def request_signup_otp(username: str, password: str, email: str, org_name: str | None = None) -> dict[str, Any]:
     """Validate signup details, send 6-digit OTP via real Gmail SMTP, and stage pending verification."""
     clean_username, clean_email = _validate_signup_inputs(username, password, email, require_real_email=True)
+    clean_org_name = " ".join((org_name or "").strip().split())
+    if clean_org_name and (len(clean_org_name) < 2 or len(clean_org_name) > 80):
+        raise AuthError("Organization name must be 2-80 characters.")
     existing = EmailVerificationRepository.get_by_email(clean_email)
     return _stage_and_send_otp(
         verif_id=f"ev_{secrets.token_hex(8)}",
@@ -294,6 +457,7 @@ def request_signup_otp(username: str, password: str, email: str) -> dict[str, An
         clean_username=clean_username,
         pw_hash=_hash_bcrypt(password),
         salt=secrets.token_bytes(16).hex(),
+        org_name=clean_org_name,
         existing_resend_after=float((existing or {}).get("resend_after") or 0.0),
     )
 
@@ -314,6 +478,7 @@ def resend_signup_otp(email: str) -> dict[str, Any]:
         clean_username=str(rec["username"]),
         pw_hash=str(rec["password_hash"]),
         salt=str(rec.get("salt") or ""),
+        org_name=str(rec.get("org_name") or ""),
         existing_resend_after=float(rec.get("resend_after") or 0.0),
     )
 
@@ -354,6 +519,7 @@ def verify_signup_otp(email: str, otp: str) -> dict:
         pw_hash=str(rec["password_hash"]),
         salt=str(rec.get("salt") or ""),
         email_verified=True,
+        org_name=str(rec.get("org_name") or "") or None,
     )
     EmailVerificationRepository.delete_by_email(clean_email)
     return user
@@ -396,6 +562,9 @@ def login(identifier: str, password: str) -> dict:
     if not verified:
         _failures[key] = [*recent, now]
         raise AuthError("Wrong username or password.")
+
+    if not rbac.is_active_user(user):
+        raise AuthError("Your account has been disabled. Contact your organization administrator.")
 
     _failures.pop(key, None)
     try:
@@ -441,6 +610,7 @@ def _unb64(text: str) -> bytes:
 
 def issue_token(user: dict) -> str:
     """Issue a secure signed bearer token carrying user details and expiration."""
+    raw_role = str(user.get("role") or ("admin" if is_admin(user) else "user")).strip().lower()
     body = _b64(
         json.dumps(
             {
@@ -449,8 +619,10 @@ def issue_token(user: dict) -> str:
                 "username": user["username"],
                 "email": user.get("email", ""),
                 "admin": is_admin(user),
-                "role": "admin" if is_admin(user) else "user",
+                "role": raw_role,
+                "rbac_role": rbac.normalize_role(user),
                 "org_id": user.get("org_id") or "default",
+                "status": str(user.get("status") or "active").strip().lower() or "active",
                 "exp": int(time.time()) + TOKEN_TTL_SECONDS,
                 "iat": int(time.time()),
             }
@@ -513,8 +685,19 @@ def _hydrate_user_from_claims(claims: dict[str, Any]) -> dict | None:
         return None
     username = str(claims.get("username") or user_id).strip() or user_id
     email = str(claims.get("email") or "").strip() or f"{user_id}@tectonic.local"
-    admin_flag = bool(claims.get("admin")) or (str(claims.get("role") or "").lower() == "admin") or is_admin_username(username)
+    raw_claim_role = str(claims.get("role") or "").strip().lower()
+    admin_flag = (
+        bool(claims.get("admin"))
+        or raw_claim_role in ("super_admin", "org_admin", "admin")
+        or is_admin_username(username)
+    )
     org_id = str(claims.get("org_id") or "default").strip() or "default"
+    claim_status = str(claims.get("status") or "active").strip().lower() or "active"
+    resolved_role = (
+        raw_claim_role
+        if raw_claim_role in ("super_admin", "org_admin", "admin", "employee", "user")
+        else ("admin" if admin_flag else "user")
+    )
     with _lock:
         existing = get_user(user_id)
         if existing is not None:
@@ -527,7 +710,8 @@ def _hydrate_user_from_claims(claims: dict[str, Any]) -> dict | None:
                 password_hash="",
                 is_admin=admin_flag,
                 org_id=org_id,
-                role="admin" if admin_flag else "user",
+                role=resolved_role,
+                status=claim_status,
             )
             SubscriptionRepository.create_starter(user_id)
             try:
@@ -766,6 +950,21 @@ class AuthMiddleware:
                     error_type="authentication_error",
                     error_code="authentication_required",
                 )
+
+        if not rbac.is_active_user(user_rec):
+            if scope["type"] == "websocket":
+                await receive()
+                return await send({"type": "websocket.close", "code": 4403})
+            return await _send_json(
+                send,
+                403,
+                {"code": "ACCOUNT_DISABLED", "detail": "Your account has been disabled by your organization administrator."},
+                path=path,
+                request_id=request_id,
+                extra_headers=rl_headers,
+                error_type="permission_error",
+                error_code="account_disabled",
+            )
 
         # Check subscription expiration
         sub = SubscriptionRepository.get_by_user_id(user_id)

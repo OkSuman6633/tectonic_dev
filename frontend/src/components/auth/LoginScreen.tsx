@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Box, Check, Eye, EyeOff, Loader2, LogIn, Mail, RefreshCw, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
-import { requestSignupOtp, resendSignupOtp, signIn, verifySignupOtp } from '../../services/auth';
+import { ArrowLeft, Box, Building2, Check, Eye, EyeOff, Loader2, LogIn, Mail, RefreshCw, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
+import { getAuthConfig, requestSignupOtp, resendSignupOtp, signIn, verifySignupOtp } from '../../services/auth';
 import { ThemeToggle } from '../ThemeToggle';
 
 const EMAIL_REGEX = /^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$/;
@@ -13,6 +13,8 @@ export const LoginScreen: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [enterpriseAdmin, setEnterpriseAdmin] = useState(false);
+  const [orgName, setOrgName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [otpStep, setOtpStep] = useState(false);
   const [otpEmail, setOtpEmail] = useState('');
@@ -21,7 +23,12 @@ export const LoginScreen: React.FC = () => {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [emailOtpRequired, setEmailOtpRequired] = useState(true);
   const registering = mode === 'register';
+
+  useEffect(() => {
+    getAuthConfig().then((cfg) => setEmailOtpRequired(cfg.email_otp_required));
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -75,9 +82,30 @@ export const LoginScreen: React.FC = () => {
         return;
       }
 
+      if (registering && enterpriseAdmin && orgName.trim().length < 2) {
+        setError('Please enter your organization name (at least 2 characters).');
+        return;
+      }
+
       setBusy(true);
       try {
-        const res = await requestSignupOtp(identifier.trim(), password, email.trim());
+        if (!emailOtpRequired) {
+          await signIn(
+            'register',
+            identifier.trim(),
+            password,
+            email.trim(),
+            enterpriseAdmin ? orgName.trim() : undefined
+          );
+          window.location.reload();
+          return;
+        }
+        const res = await requestSignupOtp(
+          identifier.trim(),
+          password,
+          email.trim(),
+          enterpriseAdmin ? orgName.trim() : undefined
+        );
         setOtpEmail(res.email);
         setOtpCode('');
         setOtpStep(true);
@@ -222,23 +250,54 @@ export const LoginScreen: React.FC = () => {
             </label>
 
             {registering && (
-              <label className="block">
-                <span className="mb-1 block text-[12px] font-medium text-slate-300">Email Address</span>
-                <input
-                  type="email"
-                  className={`${field} ${email && !isEmailValid ? 'border-rose-500/60' : ''}`}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                  required
-                  placeholder="name@example.com"
-                />
-                {email && !isEmailValid && (
-                  <span className="mt-1 block text-[11px] text-rose-400">
-                    Please enter a valid email address
-                  </span>
-                )}
-              </label>
+              <>
+                <label className="block">
+                  <span className="mb-1 block text-[12px] font-medium text-slate-300">Email Address</span>
+                  <input
+                    type="email"
+                    className={`${field} ${email && !isEmailValid ? 'border-rose-500/60' : ''}`}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                    required
+                    placeholder="name@example.com"
+                  />
+                  {email && !isEmailValid && (
+                    <span className="mt-1 block text-[11px] text-rose-400">
+                      Please enter a valid email address
+                    </span>
+                  )}
+                </label>
+
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+                  <label className="flex cursor-pointer items-center justify-between gap-2 text-[12px] text-slate-200">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <Building2 className="h-3.5 w-3.5 text-sky-400" />
+                      Register as Enterprise Org Admin
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={enterpriseAdmin}
+                      onChange={(e) => setEnterpriseAdmin(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-sky-400"
+                    />
+                  </label>
+                  {enterpriseAdmin && (
+                    <div className="mt-2">
+                      <input
+                        className={field}
+                        value={orgName}
+                        onChange={(e) => setOrgName(e.target.value)}
+                        required={enterpriseAdmin}
+                        placeholder="Organization / Company name (e.g., Acme Corp)"
+                      />
+                      <span className="mt-1 block text-[10px] text-slate-400">
+                        Creates an isolated workspace where you manage employee tones, roles, and allowed models.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             <label className="block">
@@ -336,7 +395,9 @@ export const LoginScreen: React.FC = () => {
             {registering && otpStep
               ? 'Verify OTP & Create Account'
               : registering
-                ? 'Send Verification OTP'
+                ? emailOtpRequired
+                  ? 'Send Verification OTP'
+                  : 'Create Account'
                 : 'Sign In'}
           </button>
 

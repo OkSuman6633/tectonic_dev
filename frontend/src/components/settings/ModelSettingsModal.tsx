@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Eye, EyeOff, KeyRound, Loader2, Lock, Save, Server, Sparkles, Trash2, UserRound, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Building2, Check, Eye, EyeOff, KeyRound, Loader2, Lock, MessageSquareQuote, Save, Server, Shield, Sparkles, Trash2, UserPlus, UserRound, Users, X } from 'lucide-react';
+import { api } from '../../services/api';
 import { useAgentStudioStore } from '../../store/useAgentStudioStore';
 import { useIsLightTheme } from '../../hooks/useIsLightTheme';
-import type { BuilderModelOption, ModelMode, StudioSettings } from '../../types/agent';
+import type { BuilderModelOption, ModelMode, OrgMember, OrgPolicy, StudioSettings, TonePreset } from '../../types/agent';
 
 const PROVIDERS = {
   anthropic: { title: 'Claude · Anthropic', name: 'Anthropic', accent: 'text-orange-300', accentLight: 'text-orange-700', accentDark: 'text-orange-300', ring: 'border-orange-400 bg-orange-500/15 text-orange-100' },
@@ -119,10 +120,27 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
   const isLight = useIsLightTheme();
   const mode: ModelMode = s?.mode ?? 'default';
   const [view, setView] = useState<ModelMode>(mode);
+  const [section, setSection] = useState<'models' | 'org'>('models');
   const [busy, setBusy] = useState<string>('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+
+  // Organization tone, policy & RBAC state
+  const [orgPolicy, setOrgPolicy] = useState<OrgPolicy | null>(s?.org_policy ?? null);
+  const [tonePresets, setTonePresets] = useState<TonePreset[]>([]);
+  const [canEditOrg, setCanEditOrg] = useState(false);
+  const [callerRole, setCallerRole] = useState<'super_admin' | 'org_admin' | 'employee'>('employee');
+  const [tonePreset, setTonePreset] = useState('professional');
+  const [toneInstructions, setToneInstructions] = useState('');
+  const [enforceTone, setEnforceTone] = useState(false);
+  const [orgDefaultMode, setOrgDefaultMode] = useState<'default' | 'tectonic_chosen'>('default');
+  const [allowUserOverride, setAllowUserOverride] = useState(true);
+  const [members, setMembers] = useState<OrgMember[]>([]);
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState<'employee' | 'org_admin'>('employee');
 
   // Custom override form
   const [customModel, setCustomModel] = useState(s?.custom?.model ?? 'claude-opus-5-5');
@@ -132,9 +150,31 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
   const [anthropicKey, setAnthropicKey] = useState('');
   const [googleKey, setGoogleKey] = useState('');
 
+  const loadOrgData = useCallback(async () => {
+    try {
+      const orgRes = await api.getOrgSettings();
+      setOrgPolicy(orgRes.policy);
+      setTonePresets(orgRes.presets || []);
+      setCanEditOrg(!!orgRes.can_edit);
+      setCallerRole(orgRes.role);
+      setTonePreset(orgRes.policy.tone_preset || 'professional');
+      setToneInstructions(orgRes.policy.tone_instructions || '');
+      setEnforceTone(!!orgRes.policy.enforce_tone);
+      setOrgDefaultMode(orgRes.policy.default_model_mode || 'default');
+      setAllowUserOverride(orgRes.policy.allow_user_model_override !== false);
+      if (orgRes.can_edit) {
+        const memRes = await api.getOrgMembers().catch(() => null);
+        if (memRes?.members) setMembers(memRes.members);
+      }
+    } catch {
+      // Unauthenticated or standalone local mode falls back gracefully.
+    }
+  }, []);
+
   useEffect(() => {
     loadStudioSettings();
-  }, [loadStudioSettings]);
+    loadOrgData();
+  }, [loadStudioSettings, loadOrgData]);
   useEffect(() => {
     if (!s) return;
     setView(s.mode ?? 'default');
@@ -211,6 +251,75 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
     }
   };
 
+  const saveOrgPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy('org_policy');
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.updateOrgSettings({
+        tone_preset: tonePreset,
+        tone_instructions: toneInstructions,
+        enforce_tone: enforceTone,
+        default_model_mode: orgDefaultMode,
+        allow_user_model_override: allowUserOverride,
+      });
+      setOrgPolicy(res.policy);
+      setNotice(
+        `Saved policy for ${res.policy.org_name}: tone ${res.policy.enforce_tone ? `enforced (${res.policy.tone_preset})` : 'optional'}.`
+      );
+      await loadStudioSettings();
+    } catch (err: any) {
+      setError(err.message || 'Failed to save organization policy.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const addOrgMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUsername.trim() || newPassword.length < 8) {
+      setError('Username and an 8+ character password are required.');
+      return;
+    }
+    setBusy('add_member');
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.createOrgMember({
+        username: newUsername.trim(),
+        password: newPassword,
+        email: newEmail.trim() || undefined,
+        role: newRole,
+      });
+      setMembers((prev) => [...prev, res.member]);
+      setNewUsername('');
+      setNewEmail('');
+      setNewPassword('');
+      setNewRole('employee');
+      setNotice(`Added ${res.member.username} (${res.member.rbac_role === 'org_admin' ? 'Org Admin' : 'Employee'}).`);
+    } catch (err: any) {
+      setError(err.message || 'Failed to add team member.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const patchMember = async (memberId: string, update: { role?: 'employee' | 'org_admin'; status?: 'active' | 'disabled' }) => {
+    setBusy(`member_${memberId}`);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.updateOrgMember(memberId, update);
+      setMembers((prev) => prev.map((m) => (m.id === memberId ? res.member : m)));
+      setNotice(`Updated ${res.member.username}.`);
+    } catch (err: any) {
+      setError(err.message || 'Failed to update team member.');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const tab = (value: ModelMode, icon: React.ReactNode, title: string, sub: string) => {
     const active = mode === value;
     const shown = view === value;
@@ -275,6 +384,238 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
           <button onClick={onClose} title="Close" className="absolute right-3 top-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl border border-white/10 bg-white/[0.04] p-1">
+            <button
+              type="button"
+              onClick={() => { setSection('models'); setError(''); setNotice(''); }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${section === 'models' ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40' : 'text-slate-400 hover:text-slate-200'}`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Models &amp; Routing
+            </button>
+            <button
+              type="button"
+              onClick={() => { setSection('org'); setError(''); setNotice(''); }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${section === 'org' ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40' : 'text-slate-400 hover:text-slate-200'}`}
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              Org Tone &amp; RBAC
+            </button>
+          </div>
+          {orgPolicy && (
+            <div className="flex items-center gap-1.5 text-[10px]">
+              <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 font-medium text-slate-300">
+                Org: {orgPolicy.org_name}
+              </span>
+              <span className={`rounded-md px-2 py-1 font-semibold uppercase ${callerRole !== 'employee' ? 'bg-sky-500/20 text-sky-200' : 'bg-white/10 text-slate-300'}`}>
+                {callerRole === 'super_admin' ? 'Super Admin' : callerRole === 'org_admin' ? 'Org Admin' : 'Employee'}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {section === 'org' ? (
+          <div className="space-y-4 text-xs">
+            {canEditOrg ? (
+              <>
+                <form onSubmit={saveOrgPolicy} className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.025] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-semibold text-slate-100">
+                      <MessageSquareQuote className="h-4 w-4 text-emerald-300" />
+                      Organization Communication Tone
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={enforceTone}
+                        onChange={(e) => setEnforceTone(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-emerald-400"
+                      />
+                      <span>Enforce across all employees &amp; agents</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {tonePresets.map((preset) => {
+                      const active = tonePreset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setTonePreset(preset.id)}
+                          className={`rounded-lg border p-2 text-left transition-all ${active ? 'border-emerald-400/70 bg-emerald-500/15 text-emerald-100' : 'border-white/10 bg-white/[0.02] text-slate-300 hover:bg-white/[0.05]'}`}
+                        >
+                          <div className="font-semibold text-[11px]">{preset.label}</div>
+                          <div className="mt-0.5 line-clamp-2 text-[10px] text-slate-400">{preset.description}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-slate-300">
+                      Additional Brand / Tone Instructions (applied to every run in {orgPolicy?.org_name ?? 'this org'})
+                    </span>
+                    <textarea
+                      rows={3}
+                      maxLength={2000}
+                      value={toneInstructions}
+                      onChange={(e) => setToneInstructions(e.target.value)}
+                      placeholder="e.g., Always address customers politely as partners, avoid jargon, and include next-step bullets."
+                      className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-emerald-400 focus:outline-none ${isLight ? 'border-slate-300 bg-white text-slate-800' : 'border-white/10 bg-studio-surface text-slate-200'}`}
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-2.5 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[10px] font-medium text-slate-400">Default Org Model Strategy</span>
+                      <select
+                        value={orgDefaultMode}
+                        onChange={(e) => setOrgDefaultMode(e.target.value as 'default' | 'tectonic_chosen')}
+                        className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${isLight ? 'border-slate-300 bg-white text-slate-800' : 'border-white/10 bg-studio-surface text-slate-200'}`}
+                      >
+                        <option value="default">Tectonic default (static)</option>
+                        <option value="tectonic_chosen">Tectonic chosen (auto-route by task)</option>
+                      </select>
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-200">
+                      <span>Allow employees personal BYOK override</span>
+                      <input
+                        type="checkbox"
+                        checked={allowUserOverride}
+                        onChange={(e) => setAllowUserOverride(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-sky-400"
+                      />
+                    </label>
+                  </div>
+
+                  {error && <ErrorBox isLight={isLight} message={error} />}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={!!busy}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-sky-500 px-4 py-1.5 text-xs font-semibold text-white shadow-md hover:from-emerald-400 hover:to-sky-400 disabled:opacity-50"
+                    >
+                      {busy === 'org_policy' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                      Save Organization Policy
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.025] p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-2 font-semibold text-slate-100">
+                      <Users className="h-4 w-4 text-sky-300" />
+                      Organization Members &amp; Roles ({members.length})
+                    </span>
+                    <span className="text-[10px] text-slate-400">Scoped to {orgPolicy?.org_id}</span>
+                  </div>
+
+                  <form onSubmit={addOrgMember} className="grid grid-cols-1 gap-1.5 sm:grid-cols-5">
+                    <input
+                      value={newUsername}
+                      onChange={(e) => setNewUsername(e.target.value)}
+                      placeholder="Username"
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs ${isLight ? 'border-slate-300 bg-white text-slate-800' : 'border-white/10 bg-studio-surface text-slate-200'}`}
+                    />
+                    <input
+                      value={newEmail}
+                      onChange={(e) => setNewEmail(e.target.value)}
+                      placeholder="Email (optional)"
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs ${isLight ? 'border-slate-300 bg-white text-slate-800' : 'border-white/10 bg-studio-surface text-slate-200'}`}
+                    />
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Temp password (8+)"
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs ${isLight ? 'border-slate-300 bg-white text-slate-800' : 'border-white/10 bg-studio-surface text-slate-200'}`}
+                    />
+                    <select
+                      value={newRole}
+                      onChange={(e) => setNewRole(e.target.value as 'employee' | 'org_admin')}
+                      className={`rounded-lg border px-2 py-1.5 text-xs ${isLight ? 'border-slate-300 bg-white text-slate-800' : 'border-white/10 bg-studio-surface text-slate-200'}`}
+                    >
+                      <option value="employee">Employee</option>
+                      <option value="org_admin">Org Admin</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={!!busy}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/30 disabled:opacity-50"
+                    >
+                      {busy === 'add_member' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
+                      Add
+                    </button>
+                  </form>
+
+                  <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                    {members.map((m) => (
+                      <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-2.5 py-1.5">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-slate-200">{m.username}</div>
+                          <div className="truncate font-mono text-[10px] text-slate-400">{m.email}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            disabled={!!busy}
+                            value={m.rbac_role === 'org_admin' || m.rbac_role === 'super_admin' ? 'org_admin' : 'employee'}
+                            onChange={(e) => patchMember(m.id, { role: e.target.value as 'employee' | 'org_admin' })}
+                            className="rounded border border-white/10 bg-studio-surface px-2 py-1 text-[11px] text-slate-200"
+                          >
+                            <option value="employee">Employee</option>
+                            <option value="org_admin">Org Admin</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            onClick={() => patchMember(m.id, { status: m.status === 'active' ? 'disabled' : 'active' })}
+                            className={`rounded px-2 py-1 text-[10px] font-semibold ${m.status === 'active' ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25' : 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'}`}
+                          >
+                            {m.status === 'active' ? 'Active' : 'Disabled'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                <div className="flex items-center gap-2 font-semibold text-slate-100">
+                  <Shield className="h-4 w-4 text-emerald-300" />
+                  Organization Policy ({orgPolicy?.org_name ?? 'Workspace'})
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  Communication tone:{' '}
+                  <span className="font-semibold text-emerald-300">
+                    {orgPolicy?.enforce_tone ? `${orgPolicy.tone_preset_label ?? orgPolicy.tone_preset} (Enforced by Org Admin)` : 'Not locked by organization'}
+                  </span>
+                </p>
+                {orgPolicy?.enforce_tone && orgPolicy.effective_prompt_preview && (
+                  <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/30 p-3 font-mono text-[11px] text-slate-300">
+                    {orgPolicy.effective_prompt_preview}
+                  </pre>
+                )}
+                {orgPolicy && !orgPolicy.allow_user_model_override && (
+                  <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Model overrides are locked by your organization administrator.</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end border-t border-white/10 pt-3">
+              <button type="button" onClick={onClose} className="rounded-lg bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition-colors hover:bg-white/10">
+                Close
+              </button>
+            </div>
+          </div>
+        ) : (
+        <>
         <p className="text-xs leading-relaxed text-slate-300">
           Choose how your Builder, specialists, and generated agents pick their LLM: static{' '}
           <span className="font-semibold text-slate-100">Tectonic default</span>, automatic{' '}
@@ -286,7 +627,9 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
           {tab('default', <Server className="h-3.5 w-3.5 text-sky-300" />, 'Tectonic default', s ? labelOf(s, s.registry_default_model ?? s.default_model ?? s.model) : '…')}
           {tab('tectonic_chosen', <Sparkles className="h-3.5 w-3.5 text-amber-300" />, 'Tectonic chosen', 'Auto-route per task')}
           {tab('custom', <UserRound className="h-3.5 w-3.5 text-orange-300" />, 'User chosen',
-            s?.can_customize === false ? 'Sign in to choose' : s?.custom ? labelOf(s, s.custom.model) : 'Pick your own model')}
+            s?.can_customize === false
+              ? (orgPolicy && !orgPolicy.allow_user_model_override ? 'Locked by Org Admin' : 'Sign in to choose')
+              : s?.custom ? labelOf(s, s.custom.model) : 'Pick your own model')}
         </div>
 
         {s && (
@@ -353,7 +696,11 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
           </div>
         ) : view === 'custom' ? (
           s?.can_customize === false ? (
-            <p className="rounded-xl border border-white/10 p-3 text-xs text-slate-400">Sign in to save your own model and key.</p>
+            <p className="rounded-xl border border-white/10 p-3 text-xs text-slate-400">
+              {orgPolicy && !orgPolicy.allow_user_model_override
+                ? 'Model override is locked by your organization administrator.'
+                : 'Sign in to save your own model and key.'}
+            </p>
           ) : (
             <form onSubmit={saveCustom} className="space-y-4 text-xs">
               {s?.custom && (
@@ -475,6 +822,8 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
               </button>
             </div>
           </div>
+        )}
+        </>
         )}
 
         {notice && !error && (

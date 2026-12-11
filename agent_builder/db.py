@@ -79,13 +79,18 @@ def close_connections() -> None:
 
 
 def _ensure_user_rbac_columns(conn: sqlite3.Connection) -> None:
-    """Idempotent schema migration adding org_id and role columns for RBAC."""
+    """Idempotent schema migration adding org_id, role, and status columns for RBAC."""
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "org_id" not in existing:
         conn.execute("ALTER TABLE users ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default';")
     if "role" not in existing:
         conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';")
-    conn.execute("UPDATE users SET role = 'admin' WHERE is_admin = 1 AND role != 'admin';")
+    if "status" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';")
+    conn.execute(
+        "UPDATE users SET role = 'admin' WHERE is_admin = 1 AND role NOT IN ('admin', 'org_admin', 'super_admin');"
+    )
+    conn.execute("UPDATE users SET status = 'active' WHERE status IS NULL OR status = '';")
 
 
 def _ensure_billing_columns(conn: sqlite3.Connection) -> None:
@@ -135,6 +140,7 @@ def init_db() -> None:
                     is_admin INTEGER NOT NULL DEFAULT 0,
                     role TEXT NOT NULL DEFAULT 'user',
                     org_id TEXT NOT NULL DEFAULT 'default',
+                    status TEXT NOT NULL DEFAULT 'active',
                     email_verified INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
@@ -226,6 +232,7 @@ def init_db() -> None:
                     username TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     salt TEXT NOT NULL DEFAULT '',
+                    org_name TEXT NOT NULL DEFAULT '',
                     otp_hash TEXT NOT NULL,
                     expires_at REAL NOT NULL,
                     resend_after REAL NOT NULL,
@@ -237,6 +244,9 @@ def init_db() -> None:
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_email_verif_expires ON email_verifications(expires_at);")
+            ev_cols = {r["name"] for r in conn.execute("PRAGMA table_info(email_verifications)").fetchall()}
+            if "org_name" not in ev_cols:
+                conn.execute("ALTER TABLE email_verifications ADD COLUMN org_name TEXT NOT NULL DEFAULT '';")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS enterprise_inquiries (
@@ -318,6 +328,75 @@ def init_db() -> None:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_api_usage_key_created ON api_usage_logs(key_id, created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_api_usage_user_created ON api_usage_logs(user_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_users_org_created ON users(org_id, created_at ASC);")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS organizations (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    plan_tier TEXT NOT NULL DEFAULT 'enterprise',
+                    status TEXT NOT NULL DEFAULT 'active',
+                    owner_user_id TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS org_policies (
+                    org_id TEXT PRIMARY KEY,
+                    tone_preset TEXT NOT NULL DEFAULT 'professional',
+                    tone_instructions TEXT NOT NULL DEFAULT '',
+                    enforce_tone INTEGER NOT NULL DEFAULT 0,
+                    default_model_mode TEXT NOT NULL DEFAULT 'default',
+                    allow_user_model_override INTEGER NOT NULL DEFAULT 1,
+                    updated_by TEXT,
+                    updated_at REAL NOT NULL,
+                    FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+                );
+                """
+            )
+            now_ts = time.time()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO organizations (id, name, slug, plan_tier, status, owner_user_id, created_at, updated_at)
+                VALUES ('default', 'Default Organization', 'default', 'enterprise', 'active', NULL, ?, ?)
+                """,
+                (now_ts, now_ts),
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO org_policies (
+                    org_id, tone_preset, tone_instructions, enforce_tone,
+                    default_model_mode, allow_user_model_override, updated_by, updated_at
+                ) VALUES ('default', 'professional', '', 0, 'default', 1, 'system', ?)
+                """,
+                (now_ts,),
+            )
+            # Ensure every org referenced by existing users has an organization + default policy row.
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO organizations (id, name, slug, plan_tier, status, owner_user_id, created_at, updated_at)
+                SELECT DISTINCT org_id, org_id, org_id, 'enterprise', 'active', NULL, ?, ?
+                FROM users
+                WHERE org_id IS NOT NULL AND org_id != ''
+                """,
+                (now_ts, now_ts),
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO org_policies (
+                    org_id, tone_preset, tone_instructions, enforce_tone,
+                    default_model_mode, allow_user_model_override, updated_by, updated_at
+                )
+                SELECT DISTINCT org_id, 'professional', '', 0, 'default', 1, 'system', ?
+                FROM users
+                WHERE org_id IS NOT NULL AND org_id != ''
+                """,
+                (now_ts,),
+            )
 
         _migrate_legacy_data(conn)
 
@@ -445,6 +524,7 @@ class UserRepository:
         is_admin: bool = False,
         org_id: str = "default",
         role: str | None = None,
+        status: str = "active",
         email_verified: bool = False,
         created_at: float | None = None,
     ) -> dict[str, Any]:
@@ -452,17 +532,40 @@ class UserRepository:
         now = time.time()
         created = created_at if created_at is not None else now
         resolved_role = (role or ("admin" if is_admin else "user")).strip().lower()
-        if resolved_role not in ("admin", "user"):
+        if resolved_role not in ("super_admin", "org_admin", "admin", "employee", "user"):
             resolved_role = "admin" if is_admin else "user"
         resolved_org = (org_id or "default").strip() or "default"
-        resolved_is_admin = 1 if (is_admin or resolved_role == "admin") else 0
+        resolved_is_admin = 1 if (is_admin or resolved_role in ("super_admin", "org_admin", "admin")) else 0
+        resolved_status = status.strip().lower() if status else "active"
+        if resolved_status not in ("active", "disabled"):
+            resolved_status = "active"
         conn = get_connection()
         with _db_lock:
             with conn:
                 conn.execute(
                     """
-                    INSERT INTO users (id, username, email, password_hash, salt, is_admin, role, org_id, email_verified, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR IGNORE INTO organizations (
+                        id, name, slug, plan_tier, status, owner_user_id, created_at, updated_at
+                    ) VALUES (?, ?, ?, 'enterprise', 'active', NULL, ?, ?)
+                    """,
+                    (resolved_org, resolved_org, resolved_org, now, now),
+                )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO org_policies (
+                        org_id, tone_preset, tone_instructions, enforce_tone,
+                        default_model_mode, allow_user_model_override, updated_by, updated_at
+                    ) VALUES (?, 'professional', '', 0, 'default', 1, 'system', ?)
+                    """,
+                    (resolved_org, now),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO users (
+                        id, username, email, password_hash, salt, is_admin, role, org_id,
+                        status, email_verified, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         user_id,
@@ -473,6 +576,7 @@ class UserRepository:
                         resolved_is_admin,
                         resolved_role,
                         resolved_org,
+                        resolved_status,
                         1 if email_verified else 0,
                         created,
                         now,
@@ -503,6 +607,260 @@ class UserRepository:
         conn = get_connection()
         cur = conn.execute("SELECT * FROM users ORDER BY created_at ASC")
         return [dict(r) for r in cur.fetchall()]
+
+    @staticmethod
+    def list_by_org(org_id: str) -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        resolved_org = (org_id or "default").strip() or "default"
+        cur = conn.execute("SELECT * FROM users WHERE org_id = ? ORDER BY created_at ASC", (resolved_org,))
+        return [dict(r) for r in cur.fetchall()]
+
+    @staticmethod
+    def count_active_admins_in_org(org_id: str) -> int:
+        init_db()
+        conn = get_connection()
+        resolved_org = (org_id or "default").strip() or "default"
+        cur = conn.execute(
+            """
+            SELECT COUNT(*) AS total FROM users
+            WHERE org_id = ?
+              AND COALESCE(status, 'active') = 'active'
+              AND (is_admin = 1 OR role IN ('admin', 'org_admin', 'super_admin'))
+            """,
+            (resolved_org,),
+        )
+        row = cur.fetchone()
+        return int(row["total"]) if row else 0
+
+    @staticmethod
+    def update_role_and_status(
+        user_id: str,
+        *,
+        role: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any] | None:
+        init_db()
+        existing = UserRepository.get_by_id(user_id)
+        if existing is None:
+            return None
+        new_role = existing.get("role") or ("admin" if existing.get("is_admin") else "user")
+        if role is not None:
+            candidate = role.strip().lower()
+            if candidate not in ("super_admin", "org_admin", "admin", "employee", "user"):
+                raise ValueError(f"Unsupported role: {role!r}")
+            new_role = candidate
+        new_status = (existing.get("status") or "active").strip().lower()
+        if status is not None:
+            candidate_status = status.strip().lower()
+            if candidate_status not in ("active", "disabled"):
+                raise ValueError(f"Unsupported status: {status!r}")
+            new_status = candidate_status
+        new_is_admin = 1 if new_role in ("super_admin", "org_admin", "admin") else 0
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    "UPDATE users SET role = ?, is_admin = ?, status = ?, updated_at = ? WHERE id = ?",
+                    (new_role, new_is_admin, new_status, now, user_id),
+                )
+        _cloud_sync(immediate=True)
+        return UserRepository.get_by_id(user_id)
+
+
+# --- OrganizationRepository & OrgPolicyRepository -------------------------------------------------
+class OrganizationRepository:
+    @staticmethod
+    def get_by_id(org_id: str | None) -> dict[str, Any] | None:
+        if not org_id:
+            return None
+        init_db()
+        conn = get_connection()
+        cur = conn.execute("SELECT * FROM organizations WHERE id = ?", (org_id.strip(),))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def get_by_slug(slug: str | None) -> dict[str, Any] | None:
+        if not slug:
+            return None
+        init_db()
+        conn = get_connection()
+        cur = conn.execute("SELECT * FROM organizations WHERE slug = ? COLLATE NOCASE", (slug.strip(),))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def list_all() -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        cur = conn.execute("SELECT * FROM organizations ORDER BY created_at ASC")
+        return [dict(r) for r in cur.fetchall()]
+
+    @staticmethod
+    def create(
+        org_id: str,
+        name: str,
+        slug: str,
+        *,
+        plan_tier: str = "enterprise",
+        status: str = "active",
+        owner_user_id: str | None = None,
+    ) -> dict[str, Any]:
+        init_db()
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO organizations (id, name, slug, plan_tier, status, owner_user_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (org_id.strip(), name.strip(), slug.strip().lower(), plan_tier, status, owner_user_id, now, now),
+                )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO org_policies (
+                        org_id, tone_preset, tone_instructions, enforce_tone,
+                        default_model_mode, allow_user_model_override, updated_by, updated_at
+                    ) VALUES (?, 'professional', '', 0, 'default', 1, 'system', ?)
+                    """,
+                    (org_id.strip(), now),
+                )
+        org = OrganizationRepository.get_by_id(org_id)
+        if org is None:
+            raise RuntimeError(f"Failed to create organization {org_id}")
+        _cloud_sync(immediate=True)
+        return org
+
+    @staticmethod
+    def ensure_exists(org_id: str, name: str | None = None) -> dict[str, Any]:
+        resolved_id = (org_id or "default").strip() or "default"
+        existing = OrganizationRepository.get_by_id(resolved_id)
+        if existing is not None:
+            return existing
+        return OrganizationRepository.create(
+            org_id=resolved_id,
+            name=(name or resolved_id).strip(),
+            slug=resolved_id.lower(),
+        )
+
+    @staticmethod
+    def update(org_id: str, *, name: str | None = None, plan_tier: str | None = None, status: str | None = None, owner_user_id: str | None = None) -> dict[str, Any] | None:
+        init_db()
+        existing = OrganizationRepository.get_by_id(org_id)
+        if existing is None:
+            return None
+        new_name = name.strip() if name is not None and name.strip() else existing["name"]
+        new_tier = plan_tier.strip().lower() if plan_tier is not None and plan_tier.strip() else existing["plan_tier"]
+        new_status = status.strip().lower() if status is not None and status.strip() else existing["status"]
+        new_owner = owner_user_id if owner_user_id is not None else existing.get("owner_user_id")
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE organizations
+                    SET name = ?, plan_tier = ?, status = ?, owner_user_id = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_name, new_tier, new_status, new_owner, now, org_id),
+                )
+        _cloud_sync(immediate=True)
+        return OrganizationRepository.get_by_id(org_id)
+
+
+class OrgPolicyRepository:
+    @staticmethod
+    def get_by_org_id(org_id: str | None) -> dict[str, Any]:
+        init_db()
+        resolved_org = (org_id or "default").strip() or "default"
+        OrganizationRepository.ensure_exists(resolved_org)
+        conn = get_connection()
+        cur = conn.execute("SELECT * FROM org_policies WHERE org_id = ?", (resolved_org,))
+        row = cur.fetchone()
+        if row is not None:
+            data = dict(row)
+            data["enforce_tone"] = bool(data.get("enforce_tone", 0))
+            data["allow_user_model_override"] = bool(data.get("allow_user_model_override", 1))
+            return data
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO org_policies (
+                        org_id, tone_preset, tone_instructions, enforce_tone,
+                        default_model_mode, allow_user_model_override, updated_by, updated_at
+                    ) VALUES (?, 'professional', '', 0, 'default', 1, 'system', ?)
+                    """,
+                    (resolved_org, now),
+                )
+        cur = conn.execute("SELECT * FROM org_policies WHERE org_id = ?", (resolved_org,))
+        row = cur.fetchone()
+        data = dict(row) if row else {
+            "org_id": resolved_org,
+            "tone_preset": "professional",
+            "tone_instructions": "",
+            "enforce_tone": False,
+            "default_model_mode": "default",
+            "allow_user_model_override": True,
+            "updated_by": "system",
+            "updated_at": now,
+        }
+        data["enforce_tone"] = bool(data.get("enforce_tone", 0))
+        data["allow_user_model_override"] = bool(data.get("allow_user_model_override", 1))
+        return data
+
+    @staticmethod
+    def upsert(
+        org_id: str,
+        *,
+        tone_preset: str,
+        tone_instructions: str,
+        enforce_tone: bool,
+        default_model_mode: str,
+        allow_user_model_override: bool,
+        updated_by: str,
+    ) -> dict[str, Any]:
+        init_db()
+        resolved_org = (org_id or "default").strip() or "default"
+        OrganizationRepository.ensure_exists(resolved_org)
+        now = time.time()
+        conn = get_connection()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO org_policies (
+                        org_id, tone_preset, tone_instructions, enforce_tone,
+                        default_model_mode, allow_user_model_override, updated_by, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(org_id) DO UPDATE SET
+                        tone_preset = excluded.tone_preset,
+                        tone_instructions = excluded.tone_instructions,
+                        enforce_tone = excluded.enforce_tone,
+                        default_model_mode = excluded.default_model_mode,
+                        allow_user_model_override = excluded.allow_user_model_override,
+                        updated_by = excluded.updated_by,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        resolved_org,
+                        tone_preset,
+                        tone_instructions,
+                        1 if enforce_tone else 0,
+                        default_model_mode,
+                        1 if allow_user_model_override else 0,
+                        updated_by,
+                        now,
+                    ),
+                )
+        _cloud_sync(immediate=True)
+        return OrgPolicyRepository.get_by_org_id(resolved_org)
 
 
 # --- SubscriptionRepository -----------------------------------------------------------------------
@@ -1662,24 +2020,27 @@ class EmailVerificationRepository:
         otp_hash: str,
         expires_at: float,
         resend_after: float,
+        org_name: str = "",
     ) -> dict[str, Any]:
         init_db()
         now = time.time()
         clean_email = email.strip().lower()
+        clean_org_name = " ".join((org_name or "").strip().split())
         conn = get_connection()
         with _db_lock:
             with conn:
                 conn.execute(
                     """
                     INSERT INTO email_verifications (
-                        id, email, username, password_hash, salt, otp_hash,
+                        id, email, username, password_hash, salt, org_name, otp_hash,
                         expires_at, resend_after, attempts, verified, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                     ON CONFLICT(email) DO UPDATE SET
                         id = excluded.id,
                         username = excluded.username,
                         password_hash = excluded.password_hash,
                         salt = excluded.salt,
+                        org_name = excluded.org_name,
                         otp_hash = excluded.otp_hash,
                         expires_at = excluded.expires_at,
                         resend_after = excluded.resend_after,
@@ -1693,6 +2054,7 @@ class EmailVerificationRepository:
                         username.strip(),
                         password_hash,
                         salt,
+                        clean_org_name,
                         otp_hash,
                         expires_at,
                         resend_after,

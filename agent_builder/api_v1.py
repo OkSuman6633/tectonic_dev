@@ -738,3 +738,38 @@ async def v1_reset_model_registry(body: dict = Body(default_factory=dict)) -> di
 @v1_router.get("/admin/models/routing-logs")
 async def v1_model_routing_logs(org_id: str | None = None, limit: int = 50) -> dict[str, Any]:
     return await studio_api.get_model_routing_logs(org_id=org_id, limit=limit)
+
+
+@v1_router.get("/admin/org/settings")
+async def v1_get_org_settings(org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.get_org_settings(org_id=org_id)
+
+
+@v1_router.put("/admin/org/settings")
+async def v1_update_org_settings(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.update_org_settings(body)
+
+
+@v1_router.get("/admin/org/members")
+async def v1_list_org_members(org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.list_org_members(org_id=org_id)
+
+
+@v1_router.post("/admin/org/members")
+async def v1_create_org_member(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.create_org_member(body)
+
+
+@v1_router.patch("/admin/org/members/{user_id}")
+async def v1_update_org_member(user_id: str, body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.update_org_member(user_id, body)
+
+
+@v1_router.get("/admin/organizations")
+async def v1_list_organizations() -> dict[str, Any]:
+    return await studio_api.list_organizations()
+
+
+@v1_router.post("/admin/organizations")
+async def v1_create_organization(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.create_organization(body)

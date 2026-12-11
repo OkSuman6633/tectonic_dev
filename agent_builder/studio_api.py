@@ -17,13 +17,22 @@ from pathlib import Path
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from . import auth, billing, entitlements
+from . import auth, billing, entitlements, org_policy, rbac
+from .db import OrganizationRepository
 from .tools.file_manager import resolve_safe_path
 from .workspace import current_user, module_prefix, output_dir
 
 router = APIRouter()
 _AGENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,80}$")
-_LOCAL_USER = {"id": None, "username": "local", "admin": True, "role": "admin", "org_id": "default"}
+_LOCAL_USER = {
+    "id": None,
+    "username": "local",
+    "admin": True,
+    "role": "admin",
+    "rbac_role": "org_admin",
+    "org_id": "default",
+    "status": "active",
+}
 
 
 def auth_enabled() -> bool:
@@ -124,6 +133,7 @@ async def auth_register_request_otp(body: dict = Body(...)):
             str(body.get("username", "")),
             str(body.get("password", "")),
             str(body.get("email") or ""),
+            org_name=body.get("org_name"),
         )
     except auth.AuthError as exc:
         raise HTTPException(400, str(exc))
@@ -161,10 +171,32 @@ async def auth_register(body: dict = Body(...)):
             str(body.get("username", "")),
             str(body.get("password", "")),
             email=body.get("email"),
+            org_name=body.get("org_name"),
         )
     except auth.AuthError as exc:
         raise HTTPException(400, str(exc))
     return {"token": auth.issue_token(user), "user": user}
+
+
+@router.post("/auth/register/enterprise")
+async def auth_register_enterprise(body: dict = Body(...)):
+    """Provision a new isolated Enterprise organization along with its founding org_admin."""
+    if auth.email_otp_required():
+        raise HTTPException(
+            400,
+            "Email OTP verification is required. Pass org_name to /auth/register/request-otp.",
+        )
+    try:
+        user = auth.register_enterprise(
+            str(body.get("username", "")),
+            str(body.get("password", "")),
+            org_name=str(body.get("org_name") or ""),
+            email=body.get("email"),
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+    org = OrganizationRepository.get_by_id(user.get("org_id"))
+    return {"token": auth.issue_token(user), "user": user, "organization": org}
 
 
 @router.post("/auth/login")
@@ -641,15 +673,12 @@ async def delete_conversation(conv_id: str):
     return {"deleted": True, "id": conv_id}
 
 
-# --- Admin-controlled allowed_models registry & dynamic routing logs (Org RBAC) ------------------
-def _registry_org(user: dict, requested_org_id: str | None = None) -> str:
-    user_org = str(user.get("org_id") or "default").strip() or "default"
-    if requested_org_id and requested_org_id.strip():
-        target = requested_org_id.strip()
-        if not user.get("admin") and target != user_org:
-            raise HTTPException(403, "Cannot access another organization's model registry.")
-        return target
-    return user_org
+# --- Admin-controlled allowed_models registry, dynamic routing logs & enterprise Org RBAC ------
+def _registry_org(user: dict, requested_org_id: str | None = None, *, permission: str = rbac.PERM_ORG_MODELS_READ) -> str:
+    try:
+        return rbac.authorize(user, permission, requested_org_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
 
 
 @router.get("/studio/models/registry")
@@ -658,9 +687,14 @@ async def get_model_registry(org_id: str | None = None):
     from . import model_registry
 
     user = current_user_info()
-    target_org = _registry_org(user, org_id)
+    target_org = _registry_org(user, org_id, permission=rbac.PERM_ORG_MODELS_READ)
     reg = model_registry.get_registry(target_org)
-    return {**reg, "can_edit": bool(user.get("admin")), "role": user.get("role") or ("admin" if user.get("admin") else "user")}
+    return {
+        **reg,
+        "can_edit": rbac.has_permission(user, rbac.PERM_ORG_MODELS_WRITE),
+        "role": user.get("role") or ("admin" if user.get("admin") else "user"),
+        "rbac_role": rbac.normalize_role(user),
+    }
 
 
 @router.put("/studio/models/registry")
@@ -669,9 +703,7 @@ async def replace_model_registry(body: dict = Body(...)):
     from . import model_registry
 
     user = current_user_info()
-    target_org = _registry_org(user, body.get("org_id"))
-    if not user.get("admin"):
-        raise HTTPException(403, "Organization admin role required to modify allowed_models.")
+    target_org = _registry_org(user, body.get("org_id"), permission=rbac.PERM_ORG_MODELS_WRITE)
     try:
         reg = model_registry.update_registry(
             allowed_models=body.get("allowed_models"),
@@ -680,7 +712,7 @@ async def replace_model_registry(body: dict = Body(...)):
             admin=True,
             actor=user,
         )
-        return {**reg, "can_edit": True, "role": "admin"}
+        return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
     except model_registry.RegistryPermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except model_registry.RegistryError as exc:
@@ -693,9 +725,7 @@ async def upsert_model_registry_entry(body: dict = Body(...)):
     from . import model_registry
 
     user = current_user_info()
-    target_org = _registry_org(user, body.get("org_id"))
-    if not user.get("admin"):
-        raise HTTPException(403, "Organization admin role required to modify allowed_models.")
+    target_org = _registry_org(user, body.get("org_id"), permission=rbac.PERM_ORG_MODELS_WRITE)
     try:
         entry = {
             "model_id": body.get("model_id") or body.get("id"),
@@ -709,7 +739,7 @@ async def upsert_model_registry_entry(body: dict = Body(...)):
             admin=True,
             actor=user,
         )
-        return {**reg, "can_edit": True, "role": "admin"}
+        return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
     except model_registry.RegistryPermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except model_registry.RegistryError as exc:
@@ -722,12 +752,10 @@ async def delete_model_registry_entry(model_id: str, org_id: str | None = None):
     from . import model_registry
 
     user = current_user_info()
-    target_org = _registry_org(user, org_id)
-    if not user.get("admin"):
-        raise HTTPException(403, "Organization admin role required to modify allowed_models.")
+    target_org = _registry_org(user, org_id, permission=rbac.PERM_ORG_MODELS_WRITE)
     try:
         reg = model_registry.remove_allowed_model(model_id, org_id=target_org, admin=True, actor=user)
-        return {**reg, "can_edit": True, "role": "admin"}
+        return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
     except model_registry.RegistryPermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except model_registry.RegistryError as exc:
@@ -740,11 +768,9 @@ async def reset_model_registry(body: dict = Body(default_factory=dict)):
     from . import model_registry
 
     user = current_user_info()
-    target_org = _registry_org(user, body.get("org_id"))
-    if not user.get("admin"):
-        raise HTTPException(403, "Organization admin role required to reset allowed_models.")
+    target_org = _registry_org(user, body.get("org_id"), permission=rbac.PERM_ORG_MODELS_WRITE)
     reg = model_registry.reset_registry(org_id=target_org, admin=True, actor=user)
-    return {**reg, "can_edit": True, "role": "admin"}
+    return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
 
 
 @router.get("/studio/models/routing-logs")
@@ -753,5 +779,135 @@ async def get_model_routing_logs(org_id: str | None = None, limit: int = 50):
     from . import model_router
 
     user = current_user_info()
-    target_org = _registry_org(user, org_id)
+    target_org = _registry_org(user, org_id, permission=rbac.PERM_ORG_MODELS_READ)
     return {"org_id": target_org, "logs": model_router.get_routing_logs(org_id=target_org, limit=limit)}
+
+
+@router.get("/studio/org/settings")
+async def get_org_settings(org_id: str | None = None):
+    """Read the organization's tone & AI governance policy (scoped to caller's org)."""
+    user = current_user_info()
+    try:
+        policy = org_policy.get_org_policy_for_user(user, org_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {
+        "policy": policy,
+        "presets": org_policy.list_presets(),
+        "can_edit": rbac.has_permission(user, rbac.PERM_ORG_POLICY_WRITE),
+        "role": rbac.normalize_role(user),
+    }
+
+
+@router.put("/studio/org/settings")
+async def update_org_settings(body: dict = Body(...)):
+    """Admin-only: update organization-wide communication tone and model lock settings."""
+    user = current_user_info()
+    try:
+        policy = org_policy.update_org_policy(
+            user,
+            tone_preset=body.get("tone_preset"),
+            tone_instructions=body.get("tone_instructions"),
+            enforce_tone=body.get("enforce_tone"),
+            default_model_mode=body.get("default_model_mode"),
+            allow_user_model_override=body.get("allow_user_model_override"),
+            target_org_id=body.get("org_id"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "policy": policy,
+        "presets": org_policy.list_presets(),
+        "can_edit": True,
+        "role": rbac.normalize_role(user),
+    }
+
+
+@router.get("/studio/org/members")
+async def list_org_members(org_id: str | None = None):
+    """Admin-only: list employees and admins in this organization."""
+    user = current_user_info()
+    try:
+        members = auth.list_org_members(user, org_id=org_id)
+        resolved_org = rbac.authorize(user, rbac.PERM_ORG_MEMBERS_READ, org_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {"org_id": resolved_org, "members": members}
+
+
+@router.post("/studio/org/members")
+async def create_org_member(body: dict = Body(...)):
+    """Admin-only: create/invite an employee or co-admin inside this organization."""
+    user = current_user_info()
+    try:
+        member = auth.create_org_member(
+            user,
+            username=str(body.get("username") or ""),
+            password=str(body.get("password") or ""),
+            email=body.get("email"),
+            role=str(body.get("role") or "employee"),
+            org_id=body.get("org_id"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except (auth.AuthError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"member": member}
+
+
+@router.patch("/studio/org/members/{user_id}")
+async def update_org_member(user_id: str, body: dict = Body(...)):
+    """Admin-only: change a member's role or status ('active' | 'disabled') inside this organization."""
+    user = current_user_info()
+    try:
+        member = auth.update_org_member(
+            user,
+            member_user_id=user_id,
+            role=body.get("role"),
+            status=body.get("status"),
+            target_org_id=body.get("org_id"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except (auth.AuthError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"member": member}
+
+
+@router.get("/studio/organizations")
+async def list_organizations():
+    """Super-admin only: list all organizations registered on the platform."""
+    user = current_user_info()
+    try:
+        rbac.authorize(user, rbac.PERM_ORG_LIST_ALL, "default")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {"organizations": OrganizationRepository.list_all()}
+
+
+@router.post("/studio/organizations")
+async def create_organization(body: dict = Body(...)):
+    """Super-admin only: provision a new organization tenant."""
+    user = current_user_info()
+    try:
+        rbac.authorize(user, rbac.PERM_ORG_CREATE, "default")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    name = " ".join(str(body.get("name") or "").strip().split())
+    if len(name) < 2 or len(name) > 80:
+        raise HTTPException(400, "Organization name must be 2-80 characters.")
+    slug = auth._slugify_org_name(str(body.get("slug") or name))
+    org_id = str(body.get("org_id") or f"org_{slug}").strip()
+    if OrganizationRepository.get_by_id(org_id) or OrganizationRepository.get_by_slug(slug):
+        raise HTTPException(400, "An organization with that id or slug already exists.")
+    org = OrganizationRepository.create(
+        org_id=org_id,
+        name=name,
+        slug=slug,
+        plan_tier=str(body.get("plan_tier") or "enterprise"),
+        status="active",
+        owner_user_id=user.get("id"),
+    )
+    return {"organization": org}

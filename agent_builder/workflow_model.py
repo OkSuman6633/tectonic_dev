@@ -20,7 +20,7 @@ from google.adk.models.lite_llm import LiteLlm
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools.agent_tool import AgentTool
 
-from . import model_router, model_settings  # noqa: F401  (installs the per-user resolver on MODEL)
+from . import model_router, model_settings, org_policy  # noqa: F401  (installs the per-user resolver on MODEL)
 from .shared_libraries.constants import MODEL
 from .tracing import logger
 from .workspace import current_user
@@ -72,6 +72,7 @@ class WorkflowModelPlugin(BasePlugin):
         super().__init__(name=name)
         self._tokens: dict[str, Token] = {}
         self._agent_tokens: dict[str, Token] = {}
+        self._policy_tokens: dict[str, Token] = {}
         self._router_fn = router_fn
 
     def _clear_token(self, invocation_context: Any) -> None:
@@ -82,17 +83,30 @@ class WorkflowModelPlugin(BasePlugin):
                 model_router.reset_routed_model(token)
             except ValueError:
                 pass
+        policy_tok = self._policy_tokens.pop(inv_id, None)
+        if policy_tok is not None:
+            try:
+                org_policy.reset_current_policy(policy_tok)
+            except ValueError:
+                pass
 
     async def before_run_callback(self, *, invocation_context: Any) -> None:
         if getattr(invocation_context, "app_name", None) != BUILDER_APP:  # the Builder already uses MODEL
             bind_studio_model(getattr(invocation_context, "agent", None))
+
+        org_id = _caller_org_id()
+        inv_id = str(getattr(invocation_context, "invocation_id", "") or id(invocation_context))
+        try:
+            policy = org_policy.get_org_policy(org_id)
+            self._policy_tokens[inv_id] = org_policy.set_current_policy(policy)
+        except Exception as exc:
+            logger.debug("Org policy lookup skipped for org '%s': %s", org_id, exc)
 
         if model_settings.has_active_custom_override():
             return None
 
         mode = model_settings.effective_mode()
         try:
-            org_id = _caller_org_id()
             if mode == "tectonic_chosen" or self._router_fn is not None:
                 routed = await model_router.route_invocation(
                     invocation_context,

@@ -299,13 +299,54 @@ def _invalidate(account: str) -> None:
     _errors.pop(account, None)
 
 
+def _caller_org_id_and_admin(account: str | None, *, default_admin: bool = True) -> tuple[str, bool]:
+    if not account or account == LOCAL_ACCOUNT:
+        return "default", default_admin
+    try:
+        from . import auth, rbac
+
+        user_rec = auth.get_user(account)
+        if user_rec:
+            org_id = str(user_rec.get("org_id") or "default").strip() or "default"
+            return org_id, rbac.is_org_admin(user_rec)
+    except Exception:
+        pass
+    return "default", default_admin
+
+
+def _caller_org_policy(account: str | None) -> dict | None:
+    try:
+        from . import org_policy
+
+        org_id, _ = _caller_org_id_and_admin(account)
+        return org_policy.get_org_policy(org_id)
+    except Exception:
+        return None
+
+
+def _custom_override_allowed(account: str | None, *, admin_hint: bool | None = None) -> bool:
+    policy = _caller_org_policy(account)
+    if policy and not policy.get("allow_user_model_override", True):
+        default_admin = True if admin_hint is None else admin_hint
+        _, is_admin_caller = _caller_org_id_and_admin(account, default_admin=default_admin)
+        return is_admin_caller
+    return True
+
+
 def effective_mode() -> str:
     """Active mode for the current account: 'default' (Tectonic default), 'tectonic_chosen', or 'custom' (User chosen)."""
     account = _account()
+    policy = _caller_org_policy(account)
+    org_default_mode = str((policy or {}).get("default_model_mode") or "default")
     if not account:
-        return "default"
+        return org_default_mode
     entry = _entry(account)
-    return entry["mode"] if entry else "default"
+    if not entry:
+        return org_default_mode
+    mode = entry["mode"]
+    if mode == "custom" and not _custom_override_allowed(account, admin_hint=False):
+        return org_default_mode
+    return mode
 
 
 def has_active_custom_override() -> bool:
@@ -316,10 +357,14 @@ def has_active_custom_override() -> bool:
     entry = _entry(account)
     if not entry or entry["mode"] != "custom":
         return False
+    if not _custom_override_allowed(account, admin_hint=False):
+        return False
     return _user_choice_custom_only(account) is not None
 
 
 def _user_choice_custom_only(account: str) -> tuple[BaseLlm, str] | None:
+    if not _custom_override_allowed(account, admin_hint=False):
+        return None
     if account not in _choices:
         entry = _entry(account)
         if not entry or entry["mode"] != "custom":
@@ -359,7 +404,7 @@ def status(admin: bool = True) -> dict:
     account = _account()
     delegate, model = MODEL.current()  # resolves this account's override, if active
     entry = _entry(account) if account else None
-    mode = entry["mode"] if entry else "default"
+    mode = effective_mode()
     custom = None
     if entry and isinstance(entry.get("custom"), dict):
         slot = entry["custom"]
@@ -369,9 +414,11 @@ def status(admin: bool = True) -> dict:
             "key_readable": not slot.get("key") or _decrypt(slot.get("key")) is not None,
             "updated_at": slot.get("updated_at"),
         }
-    overriding = bool(account and _choices.get(account))
+    overriding = bool(account and _choices.get(account) and _custom_override_allowed(account, admin_hint=admin))
     anthropic_key, google_key = os.getenv("ANTHROPIC_API_KEY", ""), _google_key()
     can_edit_default = admin and not _on_cloud_run()
+    org_policy_info = _caller_org_policy(account)
+    can_customize = account is not None and _custom_override_allowed(account, admin_hint=admin)
     try:
         from . import auth, model_registry
 
@@ -390,13 +437,14 @@ def status(admin: bool = True) -> dict:
         "custom_error": _errors.get(account, "") if account and mode == "custom" else "",
         "default_model": MODEL.model, "default_provider": provider_of(MODEL.model),
         "custom": custom,
-        "can_customize": account is not None,
+        "can_customize": can_customize,
         "can_edit_default": can_edit_default,
         "can_edit_keys": can_edit_default,  # older Studio builds read this name
         "default_managed_by": "studio" if not _on_cloud_run() else "deployment",
         "catalogue": _catalogue_for(account),
         **({"allowed_models": registry_info["allowed_models"], "registry_default_model": registry_info["default_model"]}
            if registry_info else {}),
+        **({"org_policy": org_policy_info} if org_policy_info else {}),
         "has_anthropic_key": bool(anthropic_key), "anthropic_key_hint": _hint(anthropic_key),
         "has_google_key": bool(google_key), "google_key_hint": _hint(google_key),
     }
@@ -481,6 +529,8 @@ async def save_custom(model: str, api_key: str | None = None, admin: bool = True
     On any error nothing changes.
     """
     account = _require_account()
+    if not _custom_override_allowed(account, admin_hint=admin):
+        raise SettingsError("Your organization administrator has locked model selection to organization policy.")
     model = _validate_model(model)
     provider = provider_of(model)
     try:  # plan gating: BYOK and model tier (fail open if entitlements are unavailable)
@@ -536,6 +586,8 @@ async def set_mode(mode: str, admin: bool = True) -> dict:
         raise SettingsError("Mode must be 'default', 'tectonic_chosen', or 'custom'.")
     entry = _entry(account)
     if mode == "custom":
+        if not _custom_override_allowed(account, admin_hint=admin):
+            raise SettingsError("Your organization administrator has locked model selection to organization policy.")
         if not entry or not entry.get("custom"):
             raise SettingsError("Save a custom model first.")
         try:

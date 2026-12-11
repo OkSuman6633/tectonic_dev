@@ -11,6 +11,12 @@ export interface AuthUser {
   email?: string;
   email_verified?: boolean;
   admin: boolean;
+  role?: string;
+  rbac_role?: 'super_admin' | 'org_admin' | 'employee';
+  org_id?: string;
+  org_name?: string;
+  status?: 'active' | 'disabled';
+  permissions?: string[];
 }
 
 export interface OtpSendResponse {
@@ -114,6 +120,17 @@ export const authRequired = async (): Promise<boolean> => {
   }
 };
 
+export const getAuthConfig = async (): Promise<{ auth: boolean; email_otp_required: boolean }> => {
+  try {
+    const res = await fetch('/auth/config');
+    if (!res.ok) return { auth: false, email_otp_required: true };
+    const data = await res.json().catch(() => ({}));
+    return { auth: data?.auth === true, email_otp_required: data?.email_otp_required !== false };
+  } catch {
+    return { auth: false, email_otp_required: true };
+  }
+};
+
 /** Confirms the stored token is still valid (refreshes the user's details, e.g. admin rights). */
 export const verifySession = async (): Promise<boolean> => {
   if (!getToken()) return false;
@@ -146,10 +163,11 @@ export const signIn = async (
   mode: 'login' | 'register',
   identifier: string,
   password: string,
-  email?: string
+  email?: string,
+  orgName?: string
 ): Promise<AuthUser> => {
   const payload = mode === 'register'
-    ? { username: identifier, password, email: email?.trim() || undefined }
+    ? { username: identifier, password, email: email?.trim() || undefined, org_name: orgName?.trim() || undefined }
     : { username: identifier, password };
   const data = await postAuthJson<{ token: string; user: AuthUser }>(`/auth/${mode}`, payload);
   save({ token: data.token, user: data.user });
@@ -159,12 +177,14 @@ export const signIn = async (
 export const requestSignupOtp = (
   username: string,
   password: string,
-  email: string
+  email: string,
+  orgName?: string
 ): Promise<OtpSendResponse> =>
   postAuthJson<OtpSendResponse>('/auth/register/request-otp', {
     username,
     password,
     email: email.trim(),
+    ...(orgName?.trim() ? { org_name: orgName.trim() } : {}),
   });
 
 export const resendSignupOtp = (email: string): Promise<OtpSendResponse> =>

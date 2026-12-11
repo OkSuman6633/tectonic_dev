@@ -222,15 +222,17 @@ def _resolve_org_id(org_id: str | None = None, actor: dict[str, Any] | None = No
     return "default"
 
 
-def _assert_admin(admin: bool | None = None, actor: dict[str, Any] | None = None) -> None:
+def _assert_admin(admin: bool | None = None, actor: dict[str, Any] | None = None, *, target_org_id: str | None = None) -> None:
+    if actor is not None:
+        from . import rbac
+
+        try:
+            rbac.authorize(actor, rbac.PERM_ORG_MODELS_WRITE, target_org_id)
+            return
+        except PermissionError as exc:
+            raise RegistryPermissionError(str(exc)) from exc
     if admin is True:
         return
-    if actor is not None:
-        from . import auth
-
-        if auth.is_admin(actor):
-            return
-        raise RegistryPermissionError("Organization admin role required to update allowed_models.")
     if admin is False:
         raise RegistryPermissionError("Organization admin role required to update allowed_models.")
     raise RegistryPermissionError("Organization admin role required to update allowed_models.")
@@ -363,8 +365,8 @@ def update_registry(
     actor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Replace the organization's allowed_models and default_model (Admin-only)."""
-    _assert_admin(admin=admin, actor=actor)
     oid = _resolve_org_id(org_id, actor=actor)
+    _assert_admin(admin=admin, actor=actor, target_org_id=oid)
     entries = _normalize_entries(allowed_models)
     ids = {m["model_id"] for m in entries}
 
@@ -401,8 +403,8 @@ def upsert_allowed_model(
     actor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Add or update a single model entry in allowed_models (Admin-only)."""
-    _assert_admin(admin=admin, actor=actor)
     oid = _resolve_org_id(org_id, actor=actor)
+    _assert_admin(admin=admin, actor=actor, target_org_id=oid)
     normalized = normalize_model_entry(entry)
     reg = get_registry(oid)
     updated_list = [m for m in reg["allowed_models"] if m["model_id"] != normalized["model_id"]]
@@ -425,8 +427,8 @@ def remove_allowed_model(
     actor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Remove a model from allowed_models (Admin-only; keeps at least one model)."""
-    _assert_admin(admin=admin, actor=actor)
     oid = _resolve_org_id(org_id, actor=actor)
+    _assert_admin(admin=admin, actor=actor, target_org_id=oid)
     target = (model_id or "").strip()
     reg = get_registry(oid)
     remaining = [m for m in reg["allowed_models"] if m["model_id"] != target]
@@ -451,8 +453,8 @@ def reset_registry(
     actor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Remove the persisted override for org_id so environment/default seeding applies (Admin-only)."""
-    _assert_admin(admin=admin, actor=actor)
     oid = _resolve_org_id(org_id, actor=actor)
+    _assert_admin(admin=admin, actor=actor, target_org_id=oid)
     with _store_lock:
         store = _read_store()
         orgs = store.get("orgs")

@@ -439,6 +439,50 @@ export interface StudioSettings {
   /** Admin-controlled allowlist and default used when 'tectonic_chosen' routing is active. */
   allowed_models?: Array<{ model_id: string; provider: string; description: string }>;
   registry_default_model?: string;
+  /** Enterprise organization policy bound to the signed-in user's organization. */
+  org_policy?: OrgPolicy;
+}
+
+export interface TonePreset {
+  id: string;
+  label: string;
+  description: string;
+  prompt: string;
+}
+
+export interface OrgPolicy {
+  org_id: string;
+  org_name: string;
+  org_slug: string;
+  plan_tier: string;
+  tone_preset: string;
+  tone_preset_label?: string;
+  tone_instructions: string;
+  enforce_tone: boolean;
+  default_model_mode: 'default' | 'tectonic_chosen';
+  allow_user_model_override: boolean;
+  updated_by?: string;
+  updated_at?: number;
+  effective_prompt_preview?: string;
+}
+
+export interface OrgSettingsResponse {
+  policy: OrgPolicy;
+  presets: TonePreset[];
+  can_edit: boolean;
+  role: 'super_admin' | 'org_admin' | 'employee';
+}
+
+export interface OrgMember {
+  id: string;
+  username: string;
+  email: string;
+  admin: boolean;
+  role: string;
+  rbac_role: 'super_admin' | 'org_admin' | 'employee';
+  org_id: string;
+  org_name: string;
+  status: 'active' | 'disabled';
 }
 
 export interface ConversationSummary {
