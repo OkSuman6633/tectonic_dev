@@ -23,7 +23,7 @@ from .workspace import current_user, module_prefix, output_dir
 
 router = APIRouter()
 _AGENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,80}$")
-_LOCAL_USER = {"id": None, "username": "local", "admin": True}
+_LOCAL_USER = {"id": None, "username": "local", "admin": True, "role": "admin", "org_id": "default"}
 
 
 def auth_enabled() -> bool:
@@ -651,3 +651,119 @@ async def delete_conversation(conv_id: str):
     if not deleted:
         raise HTTPException(404, "Conversation not found")
     return {"deleted": True, "id": conv_id}
+
+
+# --- Admin-controlled allowed_models registry & dynamic routing logs (Org RBAC) ------------------
+def _registry_org(user: dict, requested_org_id: str | None = None) -> str:
+    user_org = str(user.get("org_id") or "default").strip() or "default"
+    if requested_org_id and requested_org_id.strip():
+        target = requested_org_id.strip()
+        if not user.get("admin") and target != user_org:
+            raise HTTPException(403, "Cannot access another organization's model registry.")
+        return target
+    return user_org
+
+
+@router.get("/studio/models/registry")
+async def get_model_registry(org_id: str | None = None):
+    """View the organization's allowed_models list, default_model, and RBAC edit permissions."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, org_id)
+    reg = model_registry.get_registry(target_org)
+    return {**reg, "can_edit": bool(user.get("admin")), "role": user.get("role") or ("admin" if user.get("admin") else "user")}
+
+
+@router.put("/studio/models/registry")
+async def replace_model_registry(body: dict = Body(...)):
+    """Admin-only: replace allowed_models and default_model for an organization."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, body.get("org_id"))
+    if not user.get("admin"):
+        raise HTTPException(403, "Organization admin role required to modify allowed_models.")
+    try:
+        reg = model_registry.update_registry(
+            allowed_models=body.get("allowed_models"),
+            default_model=body.get("default_model"),
+            org_id=target_org,
+            admin=True,
+            actor=user,
+        )
+        return {**reg, "can_edit": True, "role": "admin"}
+    except model_registry.RegistryPermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except model_registry.RegistryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/studio/models/registry")
+async def upsert_model_registry_entry(body: dict = Body(...)):
+    """Admin-only: add or update a single model entry in allowed_models."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, body.get("org_id"))
+    if not user.get("admin"):
+        raise HTTPException(403, "Organization admin role required to modify allowed_models.")
+    try:
+        entry = {
+            "model_id": body.get("model_id") or body.get("id"),
+            "provider": body.get("provider"),
+            "description": body.get("description"),
+        }
+        reg = model_registry.upsert_allowed_model(
+            entry,
+            set_default=bool(body.get("set_default", False)),
+            org_id=target_org,
+            admin=True,
+            actor=user,
+        )
+        return {**reg, "can_edit": True, "role": "admin"}
+    except model_registry.RegistryPermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except model_registry.RegistryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/studio/models/registry/{model_id:path}")
+async def delete_model_registry_entry(model_id: str, org_id: str | None = None):
+    """Admin-only: remove a model_id from allowed_models."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, org_id)
+    if not user.get("admin"):
+        raise HTTPException(403, "Organization admin role required to modify allowed_models.")
+    try:
+        reg = model_registry.remove_allowed_model(model_id, org_id=target_org, admin=True, actor=user)
+        return {**reg, "can_edit": True, "role": "admin"}
+    except model_registry.RegistryPermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except model_registry.RegistryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/studio/models/registry/reset")
+async def reset_model_registry(body: dict = Body(default_factory=dict)):
+    """Admin-only: reset organization's allowed_models store back to environment/default configuration."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, body.get("org_id"))
+    if not user.get("admin"):
+        raise HTTPException(403, "Organization admin role required to reset allowed_models.")
+    reg = model_registry.reset_registry(org_id=target_org, admin=True, actor=user)
+    return {**reg, "can_edit": True, "role": "admin"}
+
+
+@router.get("/studio/models/routing-logs")
+async def get_model_routing_logs(org_id: str | None = None, limit: int = 50):
+    """Inspect recent dynamic model selection decisions (model_id + reason) for the organization."""
+    from . import model_router
+
+    user = current_user_info()
+    target_org = _registry_org(user, org_id)
+    return {"org_id": target_org, "logs": model_router.get_routing_logs(org_id=target_org, limit=limit)}

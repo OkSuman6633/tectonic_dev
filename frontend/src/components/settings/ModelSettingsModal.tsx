@@ -1,5 +1,5 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Eye, EyeOff, KeyRound, Loader2, Lock, Save, Server, Trash2, UserRound, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Check, Eye, EyeOff, KeyRound, Loader2, Lock, Save, Server, Sparkles, Trash2, UserRound, X } from 'lucide-react';
 import { useAgentStudioStore } from '../../store/useAgentStudioStore';
 import { useIsLightTheme } from '../../hooks/useIsLightTheme';
 import type { BuilderModelOption, ModelMode, StudioSettings } from '../../types/agent';
@@ -165,12 +165,14 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
     setView(next);
     if (next === mode) return;
     if (next === 'default') {
-      await run('mode', () => setModelMode('default'), (r) => `Back on the platform default: ${labelOf(r, r.model)}. Your override is kept.`);
+      await run('mode', () => setModelMode('default'), (r) => `Switched to Tectonic default: ${labelOf(r, r.registry_default_model ?? r.model)}.`);
+    } else if (next === 'tectonic_chosen') {
+      await run('mode', () => setModelMode('tectonic_chosen'), () => 'Tectonic chosen enabled: the best allowed model is selected automatically per task.');
     } else if (s?.custom) {
-      const r = await run('mode', () => setModelMode('custom'), (r) => `Now using your override: ${labelOf(r, r.model)}.`);
+      const r = await run('mode', () => setModelMode('custom'), (r) => `Switched to your user-chosen model: ${labelOf(r, r.model)}.`);
       if (!r) setView('custom'); // stay on the form so the user can fix the override (e.g. re-enter a key)
     }
-    // No saved override yet: just show the form; saving it switches.
+    // No saved user model yet: show the User chosen form; saving it activates it.
   };
 
   // --- custom override ------------------------------------------------------------------------------
@@ -182,7 +184,7 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
   const saveCustom = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await run('custom', () => saveCustomModel(customModel.trim(), customKey.trim() || undefined),
-      (r) => `Saved. The Builder now runs on ${labelOf(r, r.model)} (${r.active_key_source === 'user' ? 'your key' : "the platform's key"}).`);
+      (r) => `Saved. Running on user-chosen model ${labelOf(r, r.model)} (${r.active_key_source === 'user' ? 'your key' : "Tectonic's key"}).`);
     if (r) setCustomKey('');
   };
 
@@ -192,17 +194,17 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
       return;
     }
     setConfirmClear(false);
-    const r = await run('clear', () => clearCustomModel(), (r) => `Override removed. Back on ${labelOf(r, r.model)}.`);
+    const r = await run('clear', () => clearCustomModel(), (r) => `User model removed. Switched to Tectonic default (${labelOf(r, r.model)}).`);
     if (r) setView('default');
   };
 
-  // --- platform default -----------------------------------------------------------------------------
+  // --- Tectonic default (admin on a local server) --------------------------------------------------
   const defaultClaude = isClaude(defaultModel);
   const defaultNeedsKey = defaultClaude ? !s?.has_anthropic_key && !anthropicKey.trim() : !s?.has_google_key && !googleKey.trim();
   const saveDefault = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = await run('default', () => saveStudioSettings(defaultModel.trim(), { anthropicApiKey: anthropicKey.trim(), googleApiKey: googleKey.trim() }),
-      (r) => `Platform default is now ${labelOf(r, r.default_model ?? r.model)}.`);
+      (r) => `Tectonic default is now ${labelOf(r, r.default_model ?? r.model)}.`);
     if (r) {
       setAnthropicKey('');
       setGoogleKey('');
@@ -262,7 +264,11 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
             <div>
               <h3 className="typo-panel-heading text-slate-100">Builder model</h3>
               <span className="font-mono text-[10px] text-sky-400">
-                Now: {s ? `${labelOf(s, s.model)} · ${mode === 'custom' ? 'your override' : 'platform default'}` : 'loading…'}
+                Now: {s
+                  ? mode === 'tectonic_chosen'
+                    ? `Tectonic chosen (Auto · fallback ${labelOf(s, s.registry_default_model ?? s.model)})`
+                    : `${labelOf(s, s.model)} · ${mode === 'custom' ? 'User chosen' : 'Tectonic default'}`
+                  : 'loading…'}
               </span>
             </div>
           </div>
@@ -270,34 +276,82 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
         </div>
 
         <p className="text-xs leading-relaxed text-slate-300">
-          The model that designs your agents and writes their code: the Builder, its specialists and the Agent Editor.
-          Switching applies to your account only, from the next step, with no restart.
+          Choose how your Builder, specialists, and generated agents pick their LLM: static{' '}
+          <span className="font-semibold text-slate-100">Tectonic default</span>, automatic{' '}
+          <span className="font-semibold text-slate-100">Tectonic chosen</span> per-task routing, or your{' '}
+          <span className="font-semibold text-slate-100">User chosen</span> model.
         </p>
 
-        <div role="radiogroup" aria-label="Model source" className="flex flex-col gap-1 rounded-xl border border-white/10 bg-studio-surface p-1 sm:flex-row">
-          {tab('default', <Server className="h-3.5 w-3.5 text-sky-300" />, 'Platform default', s ? labelOf(s, s.default_model ?? s.model) : '…')}
-          {tab('custom', <UserRound className="h-3.5 w-3.5 text-orange-300" />, 'Custom override',
-            s?.can_customize === false ? 'Sign in to use your own' : s?.custom ? labelOf(s, s.custom.model) : 'Not set up yet')}
+        <div role="radiogroup" aria-label="Model source" className="grid grid-cols-1 gap-1 rounded-xl border border-white/10 bg-studio-surface p-1 sm:grid-cols-3">
+          {tab('default', <Server className="h-3.5 w-3.5 text-sky-300" />, 'Tectonic default', s ? labelOf(s, s.registry_default_model ?? s.default_model ?? s.model) : '…')}
+          {tab('tectonic_chosen', <Sparkles className="h-3.5 w-3.5 text-amber-300" />, 'Tectonic chosen', 'Auto-route per task')}
+          {tab('custom', <UserRound className="h-3.5 w-3.5 text-orange-300" />, 'User chosen',
+            s?.can_customize === false ? 'Sign in to choose' : s?.custom ? labelOf(s, s.custom.model) : 'Pick your own model')}
         </div>
 
         {s && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-[11px]">
             <span className="text-slate-300">
-              Running on <span className="font-semibold text-slate-100">{labelOf(s, s.model)}</span>
+              {mode === 'tectonic_chosen' ? (
+                <>Auto-routing from <span className="font-semibold text-amber-200">{s.allowed_models?.length ?? 1} allowed models</span></>
+              ) : (
+                <>Running on <span className="font-semibold text-slate-100">{labelOf(s, s.model)}</span></>
+              )}
             </span>
             <span className="flex items-center gap-1.5 font-mono text-emerald-300" title="First characters of the API key the running Builder actually sends">
               <KeyRound className="h-3 w-3" />
               {s.active_key_hint
-                ? `${s.active_key_source === 'user' ? 'Your' : 'Platform'} ${(s.active_key_provider ?? s.provider) === 'anthropic' ? 'Anthropic' : 'Google'} key: ${s.active_key_hint}`
+                ? `${s.active_key_source === 'user' ? 'Your' : 'Tectonic'} ${(s.active_key_provider ?? s.provider) === 'anthropic' ? 'Anthropic' : 'Google'} key: ${s.active_key_hint}`
                 : 'No key in use'}
             </span>
           </div>
         )}
         {s?.custom_error && (
-          <ErrorBox isLight={isLight} message={`Your override can't run, so the platform default is serving you: ${s.custom_error}`} />
+          <ErrorBox isLight={isLight} message={`Your user-chosen model can't run, so Tectonic default is serving you: ${s.custom_error}`} />
         )}
 
-        {view === 'custom' ? (
+        {view === 'tectonic_chosen' ? (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3.5 text-[11px] leading-relaxed text-slate-200">
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-200">
+                <Sparkles className="h-3.5 w-3.5" />
+                Dynamic On-the-Go Model Selection
+              </div>
+              Tectonic inspects each incoming task and intelligently routes easy/lightweight work to fast small
+              models and heavyweight coding or reasoning tasks to higher-end models from your allowlist,
+              automatically falling back to{' '}
+              <span className="font-mono font-semibold text-white">
+                {s ? labelOf(s, s.registry_default_model ?? s.default_model ?? s.model) : 'Tectonic default'}
+              </span>{' '}
+              if needed.
+            </div>
+            {s?.allowed_models && s.allowed_models.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-medium text-slate-300">
+                  <span>Admin-approved models ({s.allowed_models.length})</span>
+                  <span className="font-mono text-[10px] text-slate-400">Fallback: {s.registry_default_model ?? s.default_model}</span>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {s.allowed_models.map((m) => (
+                    <div key={m.model_id} className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-mono text-[11px] font-semibold text-slate-100">{m.model_id}</span>
+                        <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase text-slate-300">{m.provider}</span>
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-400">{m.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {error && <ErrorBox isLight={isLight} message={error} />}
+            <div className="flex justify-end border-t border-white/10 pt-3">
+              <button type="button" onClick={onClose} className="rounded-lg bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition-colors hover:bg-white/10">
+                Close
+              </button>
+            </div>
+          </div>
+        ) : view === 'custom' ? (
           s?.can_customize === false ? (
             <p className="rounded-xl border border-white/10 p-3 text-xs text-slate-400">Sign in to save your own model and key.</p>
           ) : (
@@ -353,7 +407,7 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
                   className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-orange-500 to-indigo-500 px-4 py-1.5 text-xs font-semibold text-white shadow-md transition-all hover:from-orange-400 hover:to-indigo-400 disabled:opacity-50"
                 >
                   {busy === 'custom' ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Checking & switching…</>
-                    : <><Save className="h-3.5 w-3.5" />Save & use override</>}
+                    : <><Save className="h-3.5 w-3.5" />Save & use my model</>}
                 </button>
               </div>
             </form>
@@ -361,7 +415,7 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
         ) : s?.can_edit_default ? (
           <form onSubmit={saveDefault} className="space-y-4 text-xs">
             <p className="text-[11px] text-slate-400">
-              Admin: this changes the default for <span className="text-slate-200">every user</span> without an active override,
+              Admin: this changes Tectonic default for <span className="text-slate-200">every user</span> without a custom choice,
               and the keys generated agents use. Saved to this server's <code className="font-mono text-sky-300">.env</code>.
             </p>
             <ModelPicker catalogue={catalogue} model={defaultModel} onChange={setDefaultModel} isLight={isLight} />
@@ -396,7 +450,7 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
                 className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-500 px-4 py-1.5 text-xs font-semibold text-white shadow-md transition-all hover:from-sky-400 hover:to-indigo-400 disabled:opacity-50"
               >
                 {busy === 'default' ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Checking & switching…</>
-                  : <><Save className="h-3.5 w-3.5" />Save platform default</>}
+                  : <><Save className="h-3.5 w-3.5" />Save Tectonic default</>}
               </button>
             </div>
           </form>
@@ -406,9 +460,12 @@ export const ModelSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
               <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
               <span>
                 {s?.default_managed_by === 'deployment'
-                  ? <>The platform default is set by the deployment (Secret Manager and environment variables), not from the Studio.</>
-                  : <>Only an admin can change the platform default.</>}
-                {' '}Want a different model? Use <button type="button" className="text-sky-300 underline-offset-2 hover:underline" onClick={() => choose('custom')}>a custom override</button>.
+                  ? <>Tectonic default is set by the deployment (Secret Manager and environment variables), not from the Studio.</>
+                  : <>Only an admin can change the Tectonic default.</>}
+                {' '}Want a different model? Switch to{' '}
+                <button type="button" className="text-amber-300 underline-offset-2 hover:underline" onClick={() => choose('tectonic_chosen')}>Tectonic chosen</button>
+                {' '}or pick a{' '}
+                <button type="button" className="text-sky-300 underline-offset-2 hover:underline" onClick={() => choose('custom')}>User chosen model</button>.
               </span>
             </div>
             {error && <ErrorBox isLight={isLight} message={error} />}

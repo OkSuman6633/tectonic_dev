@@ -131,8 +131,10 @@ export const App: React.FC = () => {
   const [planExpired, setPlanExpired] = useState(false);
   const signedIn = getUser();
   const builderModelLabel = studioSettings
-    ? (studioSettings.catalogue.find((m) => m.id === studioSettings.model)?.label ?? studioSettings.model)
-      + (studioSettings.mode === 'custom' && !studioSettings.custom_error ? ' · custom' : '')
+    ? studioSettings.mode === 'tectonic_chosen'
+      ? 'Tectonic chosen (Auto)'
+      : (studioSettings.catalogue.find((m) => m.id === studioSettings.model)?.label ?? studioSettings.model)
+        + (studioSettings.mode === 'custom' && !studioSettings.custom_error ? ' · User chosen' : ' · Tectonic default')
     : '…';
   const [isDarkMode, setIsDarkMode] = useState(() => {
     // Check localStorage or default to dark

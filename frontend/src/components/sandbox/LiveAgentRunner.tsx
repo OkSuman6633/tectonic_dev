@@ -69,8 +69,16 @@ export const LiveAgentRunner: React.FC = () => {
   } = useAgentStudioStore();
   const revealWindow = useWorkspaceStore((s) => s.reveal);
   const [showModelSettings, setShowModelSettings] = useState(false);
-  // Every workflow runs on the Agent Builder's current model (its default or the user's custom choice).
-  const workflowModel = studioSettings?.model ?? 'Builder model';
+  const workflowModel =
+    studioSettings?.mode === 'tectonic_chosen'
+      ? 'Tectonic chosen'
+      : studioSettings?.model ?? 'Tectonic default';
+  const workflowModeLabel =
+    studioSettings?.mode === 'tectonic_chosen'
+      ? 'Auto'
+      : studioSettings?.mode === 'custom' && !studioSettings?.custom_error
+        ? 'User chosen'
+        : 'Tectonic default';
 
   const [inputVal, setInputVal] = useState('');
   const attach = useAttachments();
@@ -242,7 +250,7 @@ export const LiveAgentRunner: React.FC = () => {
             >
               <Cpu className="w-3.5 h-3.5 text-sky-400" />
               <span>{workflowModel}</span>
-              <span className="text-[10px] text-sky-400/70">· Builder model</span>
+              <span className="text-[10px] text-sky-400/70">· {workflowModeLabel}</span>
             </button>
           )}
 
