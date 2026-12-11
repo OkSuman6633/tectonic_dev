@@ -82,29 +82,36 @@ export const PlanPicker: React.FC<{
     const isCheckoutPlan = p.id === 'pro' || p.id === 'business' || p.id === 'enterprise' || (p.id === 'starter' && onboarding && !expired);
     const isAvailable = isCheckoutPlan ? true : p.available !== false;
     const isDowngrade = !onboarding && !chosen && (tierRank[p.id] ?? 0) < currentRank && p.id !== 'starter';
-    const verifyLabel = displayCurrency === 'INR' ? '₹1 verify' : '$1 verify';
+    const verifyLabel = displayCurrency === 'INR' ? '₹1 verify' : displayCurrency === 'GBP' ? '£1 verify' : '$1 verify';
     const priceLabel =
       p.id === 'starter'
         ? displayCurrency === 'INR'
           ? '₹0 / 7d'
-          : '$0 / 7d'
+          : displayCurrency === 'GBP'
+            ? '£0 / 7d'
+            : '$0 / 7d'
         : p.id === 'enterprise'
           ? 'Custom'
           : displayCurrency === 'INR'
             ? cycle === 'annual'
               ? (p.id === 'business' ? '₹6,800/mo' : '₹2,000/mo')
               : (p.id === 'business' ? '₹8,499/mo' : '₹2,499/mo')
-            : cycle === 'annual'
-              ? p.annual_price_display ?? (p.id === 'business' ? '$79/mo' : '$23/mo')
-              : p.monthly_price_display ?? (p.id === 'business' ? '$99/mo' : '$29/mo');
+            : displayCurrency === 'GBP'
+              ? cycle === 'annual'
+                ? (p.id === 'business' ? '£63/mo' : '£20/mo')
+                : (p.id === 'business' ? '£79/mo' : '£25/mo')
+              : cycle === 'annual'
+                ? p.annual_price_display ?? (p.id === 'business' ? '$79/mo' : '$23/mo')
+                : p.monthly_price_display ?? (p.id === 'business' ? '$99/mo' : '$29/mo');
 
+    const unitHold = displayCurrency === 'INR' ? '₹1' : displayCurrency === 'GBP' ? '£1' : '$1';
     let buttonText = chosen
       ? 'Your plan'
       : p.id === 'enterprise'
         ? 'Contact sales'
         : p.id === 'starter'
           ? onboarding
-            ? `Start 7-Day Trial (${displayCurrency === 'INR' ? '₹1' : '$1'})`
+            ? `Start 7-Day Trial (${unitHold})`
             : `Choose ${p.name}`
           : isDowngrade
             ? `Downgrade to ${p.name}`
@@ -220,15 +227,15 @@ export const PlanPicker: React.FC<{
           </h2>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
             {expired
-              ? 'Your Starter trial period has concluded. Upgrade via Razorpay (Cards, UPI, Netbanking, Wallets, EMI, Pay Later) or Demo Simulator below.'
+              ? 'Your Starter trial period has concluded. Upgrade via Stripe (UK/Global GBP/USD) or Razorpay (India INR/USD & UPI) below.'
               : onboarding
-                ? 'Select Starter (₹0 for 7 days + refundable ₹1 verification) or upgrade to Pro/Business via Razorpay or Demo Simulator.'
-                : 'Pick a plan below. Pro and Business support Razorpay (Cards, UPI, Netbanking, Wallets, EMI, Pay Later) and Demo Simulator.'}
+                ? 'Select Starter (7 days free + refundable ₹1/$1/£1 card verify) or upgrade to Pro/Business via Stripe or Razorpay.'
+                : 'Pick a plan below. Pro and Business support Stripe (UK £ GBP, US $ USD, Global Cards) and Razorpay (INR, UPI, Netbanking, Cards).'}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <div className="hidden sm:flex items-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
-            {(['USD', 'INR'] as CurrencyCode[]).map((c) => (
+            {(['USD', 'GBP', 'INR'] as CurrencyCode[]).map((c) => (
               <button
                 key={c}
                 type="button"
@@ -237,7 +244,7 @@ export const PlanPicker: React.FC<{
                   displayCurrency === c ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
                 }`}
               >
-                {c === 'INR' ? '₹ INR' : '$ USD'}
+                {c === 'INR' ? '₹ INR' : c === 'GBP' ? '£ GBP' : '$ USD'}
               </button>
             ))}
           </div>
@@ -285,7 +292,7 @@ export const PlanPicker: React.FC<{
       {/* Mobile currency + billing cycle toggle */}
       <div className="flex sm:hidden items-center gap-2">
         <div className="flex items-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
-          {(['USD', 'INR'] as CurrencyCode[]).map((c) => (
+          {(['USD', 'GBP', 'INR'] as CurrencyCode[]).map((c) => (
             <button
               key={c}
               type="button"
@@ -294,7 +301,7 @@ export const PlanPicker: React.FC<{
                 displayCurrency === c ? 'bg-sky-400 text-[#05222E] font-semibold' : 'text-slate-300'
               }`}
             >
-              {c === 'INR' ? '₹' : '$'}
+              {c === 'INR' ? '₹' : c === 'GBP' ? '£' : '$'}
             </button>
           ))}
         </div>

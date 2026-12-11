@@ -34,6 +34,9 @@ describe('billing helpers', () => {
     assert.equal(fmtUsdCents(94800), '$948');
     assert.equal(fmtMoney(100, 'INR'), '₹1');
     assert.equal(fmtMoney(2900, 'USD'), '$29');
+    assert.equal(fmtMoney(100, 'GBP'), '£1');
+    assert.equal(fmtMoney(2500, 'GBP'), '£25');
+    assert.equal(fmtMoney(2550, 'GBP'), '£25.50');
   });
 
   it('tokenizes demo cards in the browser and omits raw PAN and CVV from output', () => {

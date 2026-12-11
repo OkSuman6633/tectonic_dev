@@ -153,6 +153,16 @@ def test_webhook_hmac_verification_and_idempotency(isolated_billing_env, monkeyp
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_dummy_configured")
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_test_secret_123")
 
+    monkeypatch.setattr(
+        billing,
+        "_stripe_request",
+        lambda method, path, form_body=None, params=None: {
+            "id": "cs_test_webhook001",
+            "url": "https://checkout.stripe.com/c/pay/cs_test_webhook001",
+            "payment_status": "unpaid",
+        },
+    )
+
     reg = auth.register("live_customer", "StrongPass123!", email="live@example.com")
     uid = reg["id"]
 
@@ -162,6 +172,7 @@ def test_webhook_hmac_verification_and_idempotency(isolated_billing_env, monkeyp
             "plan_id": "pro",
             "billing_cycle": "monthly",
             "billing_mode": "live",
+            "provider": "stripe",
             "card_token": "psp_hosted_session_init",
             "card_brand": "PSP",
             "card_last4": "0000",
@@ -759,3 +770,155 @@ def test_razorpay_async_webhook_activates_when_browser_closed(isolated_billing_e
     status_out = billing.get_transaction_status(uid, tx_id)
     assert status_out["transaction"]["status"] == "succeeded"
     assert status_out["transaction"]["payment_method_type"] == "netbanking"
+
+
+def test_stripe_uk_gbp_checkout_verify_vat_and_gateway_choice(isolated_billing_env, monkeypatch):
+    """Stripe supports UK GBP (20% VAT), Hosted Checkout verify, and Demo fallback alongside Razorpay."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from agent_builder import studio_api
+
+    monkeypatch.setenv("TECTONIC_BILLING_MODE", "live")
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    monkeypatch.delenv("RAZORPAY_KEY_ID", raising=False)
+    monkeypatch.delenv("RAZORPAY_KEY_SECRET", raising=False)
+
+    reg = auth.register("uk_founder", "StrongPass123!", email="uk@example.co.uk")
+    uid = reg["id"]
+
+    app = FastAPI()
+    studio_api.install(app)
+    app.add_middleware(auth.AuthMiddleware, list_apps=lambda: [])
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {auth.issue_token(reg)}"}
+
+    # 1. Config exposes both Razorpay & Stripe plus 20% UK VAT
+    cfg = client.get("/api/billing/config", headers=headers).json()
+    assert "razorpay" in cfg["gateways"]
+    assert "stripe" in cfg["gateways"]
+    assert cfg["tax_rates"]["GBP"]["rate"] == pytest.approx(0.20)
+    assert "VAT" in cfg["tax_rates"]["GBP"]["label"]
+
+    # 2. Gateway validation rules: GBP cannot use Razorpay; UPI cannot use Stripe
+    bad_gbp = client.post(
+        "/api/billing/checkout",
+        headers=headers,
+        json={"plan_id": "pro", "billing_cycle": "monthly", "billing_mode": "live", "provider": "razorpay", "currency": "GBP"},
+    )
+    assert bad_gbp.status_code == 400
+    assert bad_gbp.json()["detail"]["code"] == "STRIPE_REQUIRED_FOR_GBP"
+
+    bad_upi = client.post(
+        "/api/billing/checkout",
+        headers=headers,
+        json={"plan_id": "pro", "billing_cycle": "monthly", "billing_mode": "live", "provider": "stripe", "payment_method": "upi", "currency": "INR"},
+    )
+    assert bad_upi.status_code == 400
+    assert bad_upi.json()["detail"]["code"] == "RAZORPAY_REQUIRED_FOR_METHOD"
+
+    # 3. Live Stripe without STRIPE_SECRET_KEY redirects cleanly to Stripe Demo flow with UK VAT calculated
+    redir = client.post(
+        "/api/billing/checkout",
+        headers=headers,
+        json={
+            "plan_id": "pro",
+            "billing_cycle": "monthly",
+            "billing_mode": "live",
+            "provider": "stripe",
+            "currency": "GBP",
+        },
+    )
+    assert redir.status_code == 200
+    redir_body = redir.json()
+    assert redir_body["status"] == "redirect_demo"
+    assert redir_body["redirect_to_demo"] is True
+    assert redir_body["provider"] == "stripe"
+    # Pro UK £25/mo (2500p) + 20% VAT (500p) = 3000p (£30.00)
+    assert redir_body["quote"]["currency"] == "GBP"
+    assert redir_body["quote"]["tax_cents"] == 500
+    assert redir_body["quote"]["total_cents"] == 3000
+
+    # 4. Real Stripe Checkout Session creation + server verify with mocked Stripe API
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_uk_12345")
+    monkeypatch.setenv("STRIPE_PUBLISHABLE_KEY", "pk_test_uk_12345")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_uk_12345")
+
+    stripe_calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_stripe_request(method: str, path: str, form_body=None, params=None):
+        stripe_calls.append((method, path, form_body))
+        if method == "POST" and path == "/checkout/sessions":
+            return {
+                "id": "cs_test_uk_001",
+                "url": "https://checkout.stripe.com/c/pay/cs_test_uk_001",
+                "payment_status": "unpaid",
+            }
+        if method == "GET" and path == "/checkout/sessions/cs_test_uk_001":
+            return {
+                "id": "cs_test_uk_001",
+                "payment_status": "paid",
+                "amount_total": 3000,
+                "currency": "gbp",
+                "customer_details": {"name": "UK Founder"},
+                "payment_intent": {
+                    "id": "pi_uk_001",
+                    "payment_method": {
+                        "id": "pm_uk_001",
+                        "card": {"brand": "visa", "last4": "4242", "exp_month": 12, "exp_year": 2030},
+                    },
+                },
+            }
+        raise AssertionError(f"Unexpected Stripe call: {method} {path}")
+
+    monkeypatch.setattr(billing, "_stripe_request", fake_stripe_request)
+
+    init_res = client.post(
+        "/api/billing/checkout",
+        headers=headers,
+        json={
+            "plan_id": "pro",
+            "billing_cycle": "monthly",
+            "billing_mode": "live",
+            "provider": "stripe",
+            "currency": "GBP",
+            "return_origin": "https://tectonic.example.co.uk",
+        },
+    )
+    assert init_res.status_code == 200
+    init_body = init_res.json()
+    assert init_body["status"] == "pending"
+    assert init_body["provider"] == "stripe"
+    assert init_body["stripe"]["checkout_url"] == "https://checkout.stripe.com/c/pay/cs_test_uk_001"
+    assert init_body["stripe"]["amount"] == 3000
+    assert init_body["stripe"]["currency"] == "GBP"
+    tx_id = init_body["tx_id"]
+    assert stripe_calls[0][2]["line_items[0][price_data][currency]"] == "gbp"
+    assert stripe_calls[0][2]["line_items[0][price_data][unit_amount]"] == "3000"
+    assert "https://tectonic.example.co.uk/?billing_stripe_status=success" in stripe_calls[0][2]["success_url"]
+
+    # Plan remains starter until /stripe/verify confirms paid
+    assert entitlements.get_plan_id(uid) == "starter"
+
+    verify_res = client.post(
+        "/api/billing/stripe/verify",
+        headers=headers,
+        json={"tx_id": tx_id, "session_id": "cs_test_uk_001"},
+    )
+    assert verify_res.status_code == 200
+    v_body = verify_res.json()
+    assert v_body["status"] == "succeeded"
+    assert v_body["provider"] == "stripe"
+    assert v_body["payment_method"]["provider"] == "stripe"
+    assert v_body["payment_method"]["last4"] == "4242"
+    assert entitlements.get_plan_id(uid) == "pro"
+    assert entitlements.plan_status(uid)["billing_currency"] == "GBP"
+
+    # Re-verifying same session is idempotent
+    verify_again = client.post(
+        "/api/billing/stripe/verify",
+        headers=headers,
+        json={"tx_id": tx_id, "session_id": "cs_test_uk_001"},
+    )
+    assert verify_again.status_code == 200
+    assert verify_again.json()["already_processed"] is True
+

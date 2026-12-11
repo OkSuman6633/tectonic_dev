@@ -7,6 +7,7 @@ import {
   Clock,
   CreditCard,
   FileText,
+  Globe,
   KeyRound,
   Landmark,
   Layers,
@@ -48,6 +49,7 @@ import {
   type CheckoutQuote,
   type CheckoutResponse,
   type CurrencyCode,
+  type PaymentGatewayId,
   type PaymentMethodId,
   type PlanSummary,
 } from '../../services/plans';
@@ -115,6 +117,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const signedIn = getUser();
   const [config, setConfig] = useState<BillingConfig | null>(null);
   const [mode, setMode] = useState<BillingMode>('demo');
+  const [gateway, setGateway] = useState<PaymentGatewayId>(initialCurrency === 'GBP' ? 'stripe' : 'razorpay');
   const [cycle, setCycle] = useState<BillingCycle>(initialCycle);
   const [currency, setCurrency] = useState<CurrencyCode>(initialCurrency);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('card');
@@ -171,7 +174,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       if (cfg) {
         setConfig(cfg);
         setMode(cfg.default_mode);
-        if (cfg.default_mode === 'live' && cfg.psp_provider === 'razorpay') {
+        const preferredGateway: PaymentGatewayId =
+          initialCurrency === 'GBP'
+            ? 'stripe'
+            : cfg.psp_provider === 'stripe'
+              ? 'stripe'
+              : 'razorpay';
+        setGateway(preferredGateway);
+        if (cfg.default_mode === 'live' && preferredGateway === 'razorpay') {
           setPaymentMethod('all');
         }
       }
@@ -180,6 +190,33 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const isStarterTrial = plan.id === 'starter';
   const effectiveCurrency: CurrencyCode = currency;
+
+  const handleSelectGateway = (nextGateway: PaymentGatewayId) => {
+    setGateway(nextGateway);
+    setError('');
+    setRedirectNotice('');
+    setLivePreview(null);
+    if (nextGateway === 'stripe') {
+      setPaymentMethod('card');
+    } else {
+      if (currency === 'GBP') {
+        setCurrency('USD');
+      }
+      if (mode === 'live') {
+        setPaymentMethod('all');
+      }
+    }
+  };
+
+  const handleSelectCurrency = (nextCur: CurrencyCode) => {
+    setCurrency(nextCur);
+    setError('');
+    setRedirectNotice('');
+    if (nextCur === 'GBP') {
+      setGateway('stripe');
+      setPaymentMethod('card');
+    }
+  };
 
   useEffect(() => {
     if (plan.id === 'enterprise') return;
@@ -199,40 +236,47 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const monthlyCents =
     effectiveCurrency === 'INR'
       ? (priceSpec?.inr_monthly_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 849900 : 249900))
-      : (priceSpec?.monthly_cents ?? plan.monthly_price_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 9900 : 2900));
+      : effectiveCurrency === 'GBP'
+        ? (priceSpec?.gbp_monthly_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 7900 : 2500))
+        : (priceSpec?.monthly_cents ?? plan.monthly_price_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 9900 : 2900));
   const annualCents =
     effectiveCurrency === 'INR'
       ? (priceSpec?.inr_annual_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 8159900 : 2399900))
-      : (priceSpec?.annual_cents ?? plan.annual_price_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 94800 : 27600));
+      : effectiveCurrency === 'GBP'
+        ? (priceSpec?.gbp_annual_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 75800 : 24000))
+        : (priceSpec?.annual_cents ?? plan.annual_price_cents ?? (isStarterTrial ? 100 : plan.id === 'business' ? 94800 : 27600));
   const subtotalFallback = isStarterTrial ? 100 : cycle === 'annual' ? annualCents : monthlyCents;
   const amountCents = quote ? quote.total_cents : subtotalFallback;
   const brand = detectCardBrand(cardNumber);
 
   const availableMethods: PaymentMethodId[] =
-    mode === 'live'
-      ? effectiveCurrency === 'INR'
-        ? ['all', 'card', 'upi', 'netbanking', 'wallet', 'emi', 'paylater']
-        : ['all', 'card']
-      : effectiveCurrency === 'INR'
-        ? ['card', 'upi', 'netbanking', 'wallet', 'emi', 'paylater']
-        : ['card'];
+    gateway === 'stripe'
+      ? ['card']
+      : mode === 'live'
+        ? effectiveCurrency === 'INR'
+          ? ['all', 'card', 'upi', 'netbanking', 'wallet', 'emi', 'paylater']
+          : ['all', 'card']
+        : effectiveCurrency === 'INR'
+          ? ['card', 'upi', 'netbanking', 'wallet', 'emi', 'paylater']
+          : ['card'];
 
   useEffect(() => {
     if (!availableMethods.includes(paymentMethod)) {
       setPaymentMethod(availableMethods[0]);
     }
-  }, [mode, effectiveCurrency]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, gateway, effectiveCurrency]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleModeToggle = () => {
     setError('');
     setStatusNote('');
+    setRedirectNotice('');
     setLivePreview(null);
     setPendingLiveTx(null);
     setMode((m) => {
       const next = m === 'demo' ? 'live' : 'demo';
-      if (next === 'live') {
+      if (next === 'live' && gateway === 'razorpay') {
         setPaymentMethod('all');
-      } else if (paymentMethod === 'all') {
+      } else if (paymentMethod === 'all' || gateway === 'stripe') {
         setPaymentMethod('card');
       }
       return next;
@@ -380,12 +424,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           plan_id: plan.id,
           billing_cycle: isStarterTrial ? 'trial_7d' : cycle,
           billing_mode: 'live',
+          provider: gateway,
           payment_method: paymentMethod,
           currency: effectiveCurrency,
           cardholder_name: cardholderName.trim() || signedIn?.username || 'Subscriber',
           customer_email: customerEmail.trim(),
           customer_phone: customerPhone.trim(),
           auto_renew: autoRenew,
+          return_origin: typeof window !== 'undefined' ? window.location.origin : undefined,
         });
 
         if (res.status === 'redirect_demo' || res.redirect_to_demo) {
@@ -393,7 +439,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           setPaymentMethod((m) => (m === 'all' ? 'card' : m));
           setRedirectNotice(
             res.message ||
-              'Razorpay API keys are not set yet — redirected to Demo payment check so you can preview tax, proration, tokenization & invoice.',
+              `${gateway === 'stripe' ? 'Stripe' : 'Razorpay'} API keys are not set yet — redirected to Demo payment check so you can preview tax, proration, tokenization & invoice.`,
           );
           setBusy(false);
           return;
@@ -412,10 +458,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           return;
         }
 
+        if (res.provider === 'stripe' && res.stripe) {
+          if (res.transaction) setPendingLiveTx(res.transaction);
+          if (res.stripe.checkout_url && typeof window !== 'undefined') {
+            setStatusNote('Redirecting to Stripe Secure Checkout…');
+            window.location.assign(res.stripe.checkout_url);
+            return;
+          }
+          setLivePreview(res);
+          setBusy(false);
+          return;
+        }
+
         setLivePreview(res);
         window.dispatchEvent(new CustomEvent('tectonic:billing-updated'));
       } catch (err: any) {
-        setError(err?.message || 'Could not initialize live Razorpay checkout.');
+        setError(err?.message || `Could not initialize live ${gateway === 'stripe' ? 'Stripe' : 'Razorpay'} checkout.`);
       } finally {
         setBusy(false);
       }
@@ -424,6 +482,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
     // Demo mode across all payment methods
     let extraPayload: Record<string, any> = {
+      provider: gateway,
       payment_method: paymentMethod,
       currency: effectiveCurrency,
       cardholder_name: cardholderName.trim() || 'Demo Subscriber',
@@ -549,7 +608,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                   }`}
                 >
-                  {mode === 'demo' ? 'Demo Mode' : `Razorpay ${config?.razorpay_mode === 'live' ? 'Live' : 'Gateway'}`}
+                  {mode === 'demo'
+                    ? 'Demo Mode'
+                    : gateway === 'stripe'
+                      ? `Stripe ${config?.stripe_mode === 'live' ? 'Live' : 'Gateway'}`
+                      : `Razorpay ${config?.razorpay_mode === 'live' ? 'Live' : 'Gateway'}`}
                 </span>
               )}
             </div>
@@ -732,7 +795,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       ? `Tokenization verify (${fmtMoney(completedTx.amount_cents, completedTx.currency)}) completed & auto-refunded.`
                       : completedTx.mode === 'demo'
                         ? 'Simulated Demo Payment — no real charge occurred.'
-                        : 'Cryptographically verified via Razorpay & HMAC.'}
+                        : completedTx.provider === 'stripe'
+                          ? 'Verified via Stripe Checkout & HMAC.'
+                          : 'Cryptographically verified via Razorpay & HMAC.'}
                   </div>
                 </div>
               </div>
@@ -853,8 +918,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <div className="font-semibold text-slate-200">Gateway Mode Switch (Dev/Demo)</div>
                   <div className="text-slate-400">
                     {mode === 'demo'
-                      ? 'Safe Dummy Simulator across all methods (no real charges)'
-                      : 'Actual Razorpay Checkout (Cards, UPI, Netbanking, Wallets, EMI, Pay Later)'}
+                      ? `Safe Dummy Simulator for ${gateway === 'stripe' ? 'Stripe' : 'Razorpay'} (no real charges)`
+                      : gateway === 'stripe'
+                        ? 'Actual Stripe Checkout (UK GBP £, Global USD/INR Cards)'
+                        : 'Actual Razorpay Checkout (Cards, UPI, Netbanking, Wallets, EMI, Pay Later)'}
                   </div>
                 </div>
                 <button
@@ -867,7 +934,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   }`}
                 >
                   {mode === 'demo' ? <ToggleLeft className="h-4 w-4" /> : <ToggleRight className="h-4 w-4" />}
-                  <span>{mode === 'demo' ? 'Switch to Live Razorpay' : 'Switch to Demo'}</span>
+                  <span>{mode === 'demo' ? `Switch to Live ${gateway === 'stripe' ? 'Stripe' : 'Razorpay'}` : 'Switch to Demo'}</span>
                 </button>
               </div>
             )}
@@ -877,19 +944,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-semibold text-sky-300">
-                    First 7 Days Free ({effectiveCurrency === 'INR' ? '₹0' : '$0'} Plan Fee)
+                    First 7 Days Free ({effectiveCurrency === 'INR' ? '₹0' : effectiveCurrency === 'GBP' ? '£0' : '$0'} Plan Fee)
                   </div>
                   <div className="flex items-center gap-1 rounded-lg bg-black/30 p-0.5">
-                    {(['INR', 'USD'] as CurrencyCode[]).map((c) => (
+                    {(['INR', 'USD', 'GBP'] as CurrencyCode[]).map((c) => (
                       <button
                         key={c}
                         type="button"
-                        onClick={() => setCurrency(c)}
+                        onClick={() => handleSelectCurrency(c)}
                         className={`rounded-md px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
                           effectiveCurrency === c ? 'bg-sky-400 text-[#05222E]' : 'text-slate-300 hover:text-white'
                         }`}
                       >
-                        {c === 'INR' ? '₹ INR' : '$ USD'}
+                        {c === 'INR' ? '₹ INR' : c === 'GBP' ? '£ GBP' : '$ USD'}
                       </button>
                     ))}
                   </div>
@@ -923,32 +990,75 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
 
                 {/* Currency Toggle */}
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-1.5 text-[11px]">
                   <span className="text-slate-400">
                     Currency{' '}
                     <span className="text-slate-500">
-                      (UPI / Netbanking / Wallets / EMI require INR)
+                      (UK £ GBP via Stripe · ₹ INR for UPI/Netbanking)
                     </span>
                   </span>
                   <div className="flex items-center gap-1 rounded-lg bg-black/30 p-0.5">
-                    {(['INR', 'USD'] as CurrencyCode[]).map((c) => (
+                    {(['INR', 'USD', 'GBP'] as CurrencyCode[]).map((c) => (
                       <button
                         key={c}
                         type="button"
-                        onClick={() => setCurrency(c)}
+                        onClick={() => handleSelectCurrency(c)}
                         className={`rounded-md px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
                           effectiveCurrency === c
                             ? 'bg-sky-400 text-[#05222E]'
                             : 'text-slate-300 hover:text-white'
                         }`}
                       >
-                        {c === 'INR' ? '₹ INR' : '$ USD'}
+                        {c === 'INR' ? '₹ INR' : c === 'GBP' ? '£ GBP' : '$ USD'}
                       </button>
                     ))}
                   </div>
                 </div>
               </div>
             )}
+
+            {/* Payment Gateway Selector: Razorpay vs Stripe */}
+            <div>
+              <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                Choose Payment Gateway
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(['razorpay', 'stripe'] as PaymentGatewayId[]).map((gw) => {
+                  const active = gateway === gw;
+                  const gwSpec = config?.gateways?.[gw];
+                  const isStripe = gw === 'stripe';
+                  return (
+                    <button
+                      key={gw}
+                      type="button"
+                      onClick={() => handleSelectGateway(gw)}
+                      className={`rounded-xl border p-2.5 text-left transition-colors ${
+                        active
+                          ? 'border-sky-400/70 bg-sky-400/15 text-slate-100'
+                          : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                          {isStripe ? <Globe className="h-3.5 w-3.5 text-indigo-300" /> : <CreditCard className="h-3.5 w-3.5 text-sky-300" />}
+                          {isStripe ? 'Stripe (UK & Global)' : 'Razorpay (India & USD)'}
+                        </span>
+                        <span className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
+                          gwSpec?.configured ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-400'
+                        }`}>
+                          {gwSpec?.configured ? (gwSpec.mode === 'live' ? 'Live' : 'Test ✓') : 'Demo Ready'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] text-slate-400">
+                        {isStripe
+                          ? 'GBP (£), USD ($), INR (₹) · UK/Global Cards & Stripe Checkout'
+                          : 'INR (₹), USD ($) · Cards, UPI, Netbanking, Wallets & EMI'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Redirect notice if Live Razorpay fell back to Demo */}
             {redirectNotice && (
@@ -1017,15 +1127,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
             )}
 
-            {/* Payment Method Tabs (All Methods) */}
+                {/* Payment Method Tabs */}
             <div>
               <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
                 <span>Payment Method</span>
-                {effectiveCurrency === 'USD' && (
+                {gateway === 'stripe' ? (
+                  <span className="text-[10px] font-normal normal-case text-indigo-300/90">
+                    UK &amp; Global Cards / Apple &amp; Google Pay via Stripe
+                  </span>
+                ) : effectiveCurrency === 'USD' ? (
                   <span className="text-[10px] font-normal normal-case text-amber-300/90">
                     Switch to INR for UPI, Netbanking, Wallets, EMI &amp; Pay Later
                   </span>
-                )}
+                ) : null}
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
                 {availableMethods.map((mId) => {
@@ -1348,31 +1462,44 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 )}
               </>
             ) : (
-              /* Live Razorpay Gateway View */
+              /* Live Gateway View (Stripe or Razorpay) */
               <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3.5 text-xs">
                 <div className="flex items-center gap-2 font-semibold text-emerald-300">
                   <Lock className="h-4 w-4 shrink-0" />
-                  Razorpay Standard Checkout (PCI-SAQ-A)
+                  {gateway === 'stripe'
+                    ? 'Stripe Hosted Checkout (UK, US & Global · PCI-SAQ-A)'
+                    : 'Razorpay Standard Checkout (PCI-SAQ-A)'}
                 </div>
                 <p className="text-slate-300 leading-relaxed">
-                  Tectonic creates a server-signed Razorpay Order for{' '}
-                  <strong>{fmtMoney(amountCents, effectiveCurrency)}</strong> and opens Razorpay&apos;s official checkout window supporting{' '}
-                  <strong>Cards, UPI, Netbanking, Wallets, EMI &amp; Pay Later</strong>. Payment activates only after HMAC signature + Razorpay API capture verification.
+                  {gateway === 'stripe' ? (
+                    <>
+                      Tectonic creates a server-signed Stripe Checkout Session for{' '}
+                      <strong>{fmtMoney(amountCents, effectiveCurrency)}</strong> supporting{' '}
+                      <strong>UK Debit/Credit Cards, Global Cards &amp; Wallets</strong>. Payment unlocks after server session +{' '}
+                      <code className="font-mono">Stripe-Signature</code> webhook verification.
+                    </>
+                  ) : (
+                    <>
+                      Tectonic creates a server-signed Razorpay Order for{' '}
+                      <strong>{fmtMoney(amountCents, effectiveCurrency)}</strong> and opens Razorpay&apos;s official checkout window supporting{' '}
+                      <strong>Cards, UPI, Netbanking, Wallets, EMI &amp; Pay Later</strong>. Payment activates only after HMAC signature + Razorpay API capture verification.
+                    </>
+                  )}
                 </p>
 
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
                   <div className="rounded-lg border border-white/10 bg-black/25 p-2">
-                    <div className="text-slate-400">Razorpay Keys</div>
-                    <div className={`font-semibold ${config?.psp_configured ? 'text-emerald-300' : 'text-amber-300'}`}>
-                      {config?.psp_configured
-                        ? `Configured (${config.razorpay_mode === 'live' ? 'Live' : 'Test'}) ✓`
+                    <div className="text-slate-400">{gateway === 'stripe' ? 'Stripe Keys' : 'Razorpay Keys'}</div>
+                    <div className={`font-semibold ${config?.gateways?.[gateway]?.configured ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {config?.gateways?.[gateway]?.configured
+                        ? `Configured (${config.gateways[gateway].mode === 'live' ? 'Live' : 'Test'}) ✓`
                         : 'Pending (.env)'}
                     </div>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/25 p-2">
                     <div className="text-slate-400">Webhook HMAC</div>
-                    <div className={`font-semibold ${config?.webhook_secret_configured ? 'text-emerald-300' : 'text-amber-300'}`}>
-                      {config?.webhook_secret_configured ? 'Active ✓' : 'Pending (.env)'}
+                    <div className={`font-semibold ${config?.gateways?.[gateway]?.webhook_configured ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {config?.gateways?.[gateway]?.webhook_configured ? 'Active ✓' : 'Pending (.env)'}
                     </div>
                   </div>
                 </div>
@@ -1401,7 +1528,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </label>
                 </div>
 
-                {!isStarterTrial && config?.razorpay_subscriptions_configured && (
+                {!isStarterTrial && gateway === 'razorpay' && config?.razorpay_subscriptions_configured && (
                   <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1416,7 +1543,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 {pendingLiveTx && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 p-2.5 text-[11px]">
                     <span className="text-sky-200">
-                      Order <code className="font-mono">{pendingLiveTx.psp_order_id || pendingLiveTx.id}</code> created. Completed payment in another window?
+                      {gateway === 'stripe' ? 'Stripe Session' : 'Order'}{' '}
+                      <code className="font-mono">{pendingLiveTx.psp_order_id || pendingLiveTx.id}</code> created. Completed payment in another window?
                     </span>
                     <button
                       type="button"
@@ -1435,7 +1563,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     <div className="flex items-center gap-1.5 font-semibold text-sky-300">
                       <KeyRound className="h-3.5 w-3.5" />
                       {livePreview.status === 'psp_unconfigured'
-                        ? 'Razorpay Gateway Ready — Add Keys in .env'
+                        ? `${gateway === 'stripe' ? 'Stripe' : 'Razorpay'} Gateway Ready — Add Keys in .env`
                         : `Session Created: ${livePreview.session_id}`}
                     </div>
                     <p className="text-slate-300">{livePreview.message}</p>
@@ -1475,9 +1603,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 {mode === 'live'
-                  ? config?.psp_configured
-                    ? `Pay ${fmtMoney(amountCents, effectiveCurrency)} with Razorpay`
-                    : `Continue via Razorpay (${fmtMoney(amountCents, effectiveCurrency)})`
+                  ? config?.gateways?.[gateway]?.configured
+                    ? `Pay ${fmtMoney(amountCents, effectiveCurrency)} with ${gateway === 'stripe' ? 'Stripe' : 'Razorpay'}`
+                    : `Continue via ${gateway === 'stripe' ? 'Stripe' : 'Razorpay'} (${fmtMoney(amountCents, effectiveCurrency)})`
                   : isStarterTrial
                     ? `Verify & Pay ${fmtMoney(amountCents, effectiveCurrency)} (Demo)`
                     : `Pay ${fmtMoney(amountCents, effectiveCurrency)} (Demo)`}

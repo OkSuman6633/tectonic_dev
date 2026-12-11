@@ -366,6 +366,18 @@ async def billing_razorpay_verify(body: dict = Body(...)):
         raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
 
 
+@router.post("/api/billing/stripe/verify")
+async def billing_stripe_verify(body: dict = Body(...)):
+    """Retrieve Stripe Checkout Session server-side, confirm payment_status == paid, and unlock plan."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.verify_stripe_session(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
 @router.post("/api/billing/cancel")
 async def billing_cancel(body: dict = Body(...)):
     """Mark a pending checkout transaction as cancelled when the user dismisses Razorpay Checkout."""

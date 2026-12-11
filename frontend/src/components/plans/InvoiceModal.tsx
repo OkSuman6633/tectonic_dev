@@ -25,7 +25,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ transaction: tx, onC
   const annualDiscountCents = inv?.annual_discount_cents ?? 0;
   const prorationCreditCents = inv?.proration_credit_cents ?? 0;
   const taxCents = inv?.tax_cents ?? 0;
-  const taxLabel = inv?.tax_label || (currency === 'INR' ? 'GST (18%)' : 'Sales Tax (10%)');
+  const taxLabel = inv?.tax_label || (currency === 'INR' ? 'GST (18%)' : currency === 'GBP' ? 'VAT (20%)' : 'Sales Tax (10%)');
+  const gatewayTitle =
+    inv?.gateway_label ||
+    (tx.provider === 'stripe'
+      ? tx.mode === 'demo'
+        ? 'Stripe Demo Simulator'
+        : 'Stripe Checkout'
+      : tx.mode === 'demo'
+        ? 'Razorpay Demo Simulator'
+        : 'Razorpay Checkout');
   const verificationCents = inv?.verification_fee_cents ?? (isStarter ? tx.amount_cents : 0);
   const refundedCents = inv?.refunded_cents ?? (isStarter && tx.status === 'succeeded' ? tx.amount_cents : 0);
   const netChargedCents = Math.max(0, tx.amount_cents - refundedCents);
@@ -42,7 +51,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ transaction: tx, onC
       currency,
       status: tx.status,
       mode: tx.mode,
-      gateway: inv?.gateway_label || (tx.mode === 'demo' ? 'Razorpay Demo Simulator' : 'Razorpay'),
+      gateway: gatewayTitle,
       payment_method: formatTransactionMethodLabel(tx),
       breakdown: {
         base_cents: baseCents,
@@ -120,7 +129,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ transaction: tx, onC
               <div className="text-slate-400">{inv?.customer_email || user?.email}</div>
             )}
             <div className="text-[11px] text-slate-500">
-              Gateway: {inv?.gateway_label || (tx.mode === 'demo' ? 'Razorpay Demo Simulator' : 'Razorpay Checkout')}
+              Gateway: {gatewayTitle}
             </div>
           </div>
           <div className="space-y-1 sm:text-right">

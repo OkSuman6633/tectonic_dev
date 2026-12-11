@@ -25,6 +25,9 @@ from . import entitlements
 from .db import BillingRepository
 
 RAZORPAY_API_BASE = "https://api.razorpay.com/v1"
+STRIPE_API_BASE = "https://api.stripe.com/v1"
+SUPPORTED_GATEWAYS = ("razorpay", "stripe")
+SUPPORTED_CURRENCIES = ("INR", "USD", "GBP")
 
 PAYMENT_METHODS: list[dict[str, Any]] = [
     {
@@ -40,10 +43,10 @@ PAYMENT_METHODS: list[dict[str, Any]] = [
         "id": "card",
         "label": "Credit / Debit Card",
         "short_label": "Cards",
-        "description": "Visa, Mastercard, RuPay, Amex & Diners",
+        "description": "Visa, Mastercard, RuPay, Amex, UK Debit & Apple/Google Pay",
         "supports_demo": True,
         "supports_live": True,
-        "currencies": ["INR", "USD"],
+        "currencies": ["INR", "USD", "GBP"],
     },
     {
         "id": "upi",
@@ -139,26 +142,35 @@ def _env_int(name: str, default: int) -> int:
 
 
 def get_plan_pricing() -> dict[str, dict[str, Any]]:
-    """Server-authoritative plan pricing in USD cents and INR paise."""
+    """Server-authoritative plan pricing in USD cents, INR paise, and UK GBP pence."""
     pro_inr_m = _env_int("TECTONIC_PRO_INR_MONTHLY_PAISE", 249900)
     pro_inr_a = _env_int("TECTONIC_PRO_INR_ANNUAL_PAISE", 2399900)
     biz_inr_m = _env_int("TECTONIC_BUSINESS_INR_MONTHLY_PAISE", 849900)
     biz_inr_a = _env_int("TECTONIC_BUSINESS_INR_ANNUAL_PAISE", 8159900)
+
+    pro_gbp_m = _env_int("TECTONIC_PRO_GBP_MONTHLY_PENCE", 2500)
+    pro_gbp_a = _env_int("TECTONIC_PRO_GBP_ANNUAL_PENCE", 24000)
+    biz_gbp_m = _env_int("TECTONIC_BUSINESS_GBP_MONTHLY_PENCE", 7900)
+    biz_gbp_a = _env_int("TECTONIC_BUSINESS_GBP_ANNUAL_PENCE", 75800)
     return {
         "starter": {
             "plan_id": "starter",
             "currency": "INR",
-            "supported_currencies": ["INR", "USD"],
+            "supported_currencies": ["INR", "USD", "GBP"],
             "trial_days": 7,
-            "verification_fee_cents": 100,  # 1 INR / 1 USD refundable tokenization verification
+            "verification_fee_cents": 100,  # 1 INR / 1 USD / 1 GBP refundable tokenization verification
             "monthly_cents": 100,
             "annual_cents": 100,
             "inr_monthly_cents": 100,
             "inr_annual_cents": 100,
+            "gbp_monthly_cents": 100,
+            "gbp_annual_cents": 100,
             "monthly_display": "₹0 / 7 days",
             "annual_display": "₹0 / 7 days",
             "inr_monthly_display": "₹0 / 7 days",
             "inr_annual_display": "₹0 / 7 days",
+            "gbp_monthly_display": "£0 / 7 days",
+            "gbp_annual_display": "£0 / 7 days",
             "verification_display": "1 unit verify (refunded)",
             "billing_supported": True,
             "contact_sales": False,
@@ -166,45 +178,57 @@ def get_plan_pricing() -> dict[str, dict[str, Any]]:
         "pro": {
             "plan_id": "pro",
             "currency": "USD",
-            "supported_currencies": ["INR", "USD"],
+            "supported_currencies": ["INR", "USD", "GBP"],
             "monthly_cents": 2900,
             "annual_cents": 27600,  # $23/mo billed annually
             "inr_monthly_cents": pro_inr_m,
             "inr_annual_cents": pro_inr_a,
+            "gbp_monthly_cents": pro_gbp_m,
+            "gbp_annual_cents": pro_gbp_a,
             "monthly_display": "$29/mo",
             "annual_display": "$23/mo",
             "inr_monthly_display": f"₹{pro_inr_m // 100:,}/mo",
             "inr_annual_display": f"₹{round(pro_inr_a / 1200):,}/mo",
+            "gbp_monthly_display": f"£{pro_gbp_m // 100:,}/mo",
+            "gbp_annual_display": f"£{round(pro_gbp_a / 1200):,}/mo",
             "billing_supported": True,
             "contact_sales": False,
         },
         "business": {
             "plan_id": "business",
             "currency": "USD",
-            "supported_currencies": ["INR", "USD"],
+            "supported_currencies": ["INR", "USD", "GBP"],
             "monthly_cents": 9900,
             "annual_cents": 94800,  # $79/mo billed annually
             "inr_monthly_cents": biz_inr_m,
             "inr_annual_cents": biz_inr_a,
+            "gbp_monthly_cents": biz_gbp_m,
+            "gbp_annual_cents": biz_gbp_a,
             "monthly_display": "$99/mo",
             "annual_display": "$79/mo",
             "inr_monthly_display": f"₹{biz_inr_m // 100:,}/mo",
             "inr_annual_display": f"₹{round(biz_inr_a / 1200):,}/mo",
+            "gbp_monthly_display": f"£{biz_gbp_m // 100:,}/mo",
+            "gbp_annual_display": f"£{round(biz_gbp_a / 1200):,}/mo",
             "billing_supported": True,
             "contact_sales": False,
         },
         "enterprise": {
             "plan_id": "enterprise",
             "currency": "USD",
-            "supported_currencies": ["INR", "USD"],
+            "supported_currencies": ["INR", "USD", "GBP"],
             "monthly_cents": 0,
             "annual_cents": 0,
             "inr_monthly_cents": 0,
             "inr_annual_cents": 0,
+            "gbp_monthly_cents": 0,
+            "gbp_annual_cents": 0,
             "monthly_display": "Custom",
             "annual_display": "Custom",
             "inr_monthly_display": "Custom",
             "inr_annual_display": "Custom",
+            "gbp_monthly_display": "Custom",
+            "gbp_annual_display": "Custom",
             "billing_supported": False,
             "contact_sales": True,
         },
@@ -326,35 +350,81 @@ def razorpay_plan_id(plan_id: str, billing_cycle: str) -> str:
     return (os.getenv(key) or "").strip()
 
 
+def stripe_secret_key() -> str:
+    return (os.getenv("STRIPE_SECRET_KEY") or os.getenv("TECTONIC_PSP_SECRET_KEY") or "").strip()
+
+
+def stripe_publishable_key() -> str:
+    return (os.getenv("STRIPE_PUBLISHABLE_KEY") or "").strip()
+
+
+def stripe_webhook_secret() -> str:
+    return (os.getenv("STRIPE_WEBHOOK_SECRET") or os.getenv("TECTONIC_BILLING_WEBHOOK_SECRET") or "").strip()
+
+
+def razorpay_webhook_secret() -> str:
+    return (os.getenv("RAZORPAY_WEBHOOK_SECRET") or os.getenv("TECTONIC_BILLING_WEBHOOK_SECRET") or "").strip()
+
+
 def psp_provider_name() -> str:
     explicit = (os.getenv("TECTONIC_PSP_PROVIDER") or "").strip().lower()
-    if explicit:
+    if explicit in SUPPORTED_GATEWAYS:
         return explicit
     if razorpay_key_id() or razorpay_key_secret():
         return "razorpay"
-    if (os.getenv("STRIPE_SECRET_KEY") or os.getenv("TECTONIC_PSP_SECRET_KEY") or "").strip():
+    if stripe_secret_key():
         return "stripe"
     return "razorpay"
 
 
-def psp_configured() -> bool:
-    provider = psp_provider_name()
-    if provider == "razorpay":
+def psp_configured(provider: str | None = None) -> bool:
+    target = (provider or psp_provider_name()).strip().lower()
+    if target == "razorpay":
         return bool(razorpay_key_id() and razorpay_key_secret())
-    return bool((os.getenv("STRIPE_SECRET_KEY") or os.getenv("TECTONIC_PSP_SECRET_KEY") or "").strip())
+    if target == "stripe":
+        return bool(stripe_secret_key())
+    return False
 
 
-def webhook_secret() -> str:
-    return (
-        os.getenv("RAZORPAY_WEBHOOK_SECRET")
-        or os.getenv("TECTONIC_BILLING_WEBHOOK_SECRET")
-        or os.getenv("STRIPE_WEBHOOK_SECRET")
-        or ""
-    ).strip()
+def available_gateways() -> dict[str, dict[str, Any]]:
+    rzp_id = razorpay_key_id()
+    str_sk = stripe_secret_key()
+    return {
+        "razorpay": {
+            "id": "razorpay",
+            "label": "Razorpay",
+            "regions": "India & Global",
+            "currencies": ["INR", "USD"],
+            "methods": ["all", "card", "upi", "netbanking", "wallet", "emi", "paylater"],
+            "configured": psp_configured("razorpay"),
+            "mode": ("live" if rzp_id.startswith("rzp_live_") else "test") if rzp_id else "unconfigured",
+            "webhook_configured": bool(razorpay_webhook_secret()),
+        },
+        "stripe": {
+            "id": "stripe",
+            "label": "Stripe",
+            "regions": "UK, US, EU & Global",
+            "currencies": ["GBP", "USD", "INR"],
+            "methods": ["card"],
+            "configured": psp_configured("stripe"),
+            "mode": ("live" if str_sk.startswith("sk_live_") else "test") if str_sk else "unconfigured",
+            "publishable_key": stripe_publishable_key(),
+            "webhook_configured": bool(stripe_webhook_secret()),
+        },
+    }
+
+
+def webhook_secret(provider: str | None = None) -> str:
+    target = (provider or "").strip().lower()
+    if target == "stripe":
+        return stripe_webhook_secret()
+    if target == "razorpay":
+        return razorpay_webhook_secret()
+    return (razorpay_webhook_secret() or stripe_webhook_secret()).strip()
 
 
 def redirect_live_to_demo() -> bool:
-    """When Razorpay merchant keys aren't set yet, redirect Live checkout attempts to Demo cleanly."""
+    """When gateway keys aren't set yet, redirect Live checkout attempts to Demo cleanly."""
     override = (os.getenv("TECTONIC_REDIRECT_LIVE_TO_DEMO") or "").strip().lower()
     if override in ("0", "false", "no", "off"):
         return False
@@ -373,6 +443,14 @@ def tax_rate_for_currency(currency: str) -> tuple[float, str]:
             rate = 0.18
         pct = round(rate * 100, 2)
         return rate, f"GST ({int(pct) if pct == int(pct) else pct}%)"
+    if cur == "GBP":
+        raw = os.getenv("TECTONIC_GBP_TAX_RATE") or "0.20"
+        try:
+            rate = max(0.0, min(0.5, float(raw)))
+        except ValueError:
+            rate = 0.20
+        pct = round(rate * 100, 2)
+        return rate, f"VAT ({int(pct) if pct == int(pct) else pct}%)"
     raw = os.getenv("TECTONIC_USD_TAX_RATE") or "0.10"
     try:
         rate = max(0.0, min(0.5, float(raw)))
@@ -396,7 +474,15 @@ def reject_raw_card_fields(payload: dict[str, Any]) -> None:
             )
         if (
             isinstance(v, str)
-            and k not in ("psp_session_id", "card_token", "preset_id", "razorpay_payment_id", "razorpay_order_id", "razorpay_signature")
+            and k not in (
+                "psp_session_id",
+                "card_token",
+                "preset_id",
+                "stripe_session_id",
+                "razorpay_payment_id",
+                "razorpay_order_id",
+                "razorpay_signature",
+            )
             and _LONG_DIGIT_RUN.search(v)
         ):
             raise BillingError(
@@ -406,8 +492,8 @@ def reject_raw_card_fields(payload: dict[str, Any]) -> None:
             )
 
 
-def _invoice_number(mode: str) -> str:
-    prefix = "INV-DEMO" if mode == "demo" else "INV-RZP"
+def _invoice_number(mode: str, provider: str = "razorpay") -> str:
+    prefix = "INV-DEMO" if mode == "demo" else ("INV-STR" if provider == "stripe" else "INV-RZP")
     stamp = time.strftime("%Y%m%d", time.gmtime())
     suffix = uuid.uuid4().hex[:6].upper()
     return f"{prefix}-{stamp}-{suffix}"
@@ -448,26 +534,31 @@ def get_billing_config() -> dict[str, Any]:
     provider = psp_provider_name()
     rzp_id = razorpay_key_id()
     pricing = get_plan_pricing()
+    gateways = available_gateways()
     return {
         "default_mode": default_billing_mode(),
         "allow_mode_switch": allow_mode_switch(),
         "redirect_live_to_demo": redirect_live_to_demo(),
         "psp_provider": provider,
-        "gateway_name": "Razorpay" if provider == "razorpay" else provider.title(),
-        "psp_configured": psp_configured(),
-        "razorpay_key_id": rzp_id if provider == "razorpay" else "",
-        "razorpay_mode": ("live" if rzp_id.startswith("rzp_live_") else "test") if rzp_id else "unconfigured",
+        "gateway_name": "Stripe" if provider == "stripe" else "Razorpay",
+        "psp_configured": any(g["configured"] for g in gateways.values()),
+        "gateways": gateways,
+        "razorpay_key_id": rzp_id,
+        "razorpay_mode": gateways["razorpay"]["mode"],
+        "stripe_publishable_key": stripe_publishable_key(),
+        "stripe_mode": gateways["stripe"]["mode"],
         "razorpay_subscriptions_configured": bool(
             razorpay_plan_id("pro", "monthly")
             or razorpay_plan_id("pro", "annual")
             or razorpay_plan_id("business", "monthly")
             or razorpay_plan_id("business", "annual")
         ),
-        "webhook_secret_configured": bool(webhook_secret()),
-        "pci_scope": "SAQ-A (Zero-PAN backend; Razorpay Standard Checkout + masked metadata only)",
+        "webhook_secret_configured": bool(razorpay_webhook_secret() or stripe_webhook_secret()),
+        "pci_scope": "SAQ-A (Zero-PAN backend; Razorpay Standard Checkout & Stripe Hosted Checkout)",
         "tax_rates": {
             "INR": {"rate": tax_rate_for_currency("INR")[0], "label": tax_rate_for_currency("INR")[1]},
             "USD": {"rate": tax_rate_for_currency("USD")[0], "label": tax_rate_for_currency("USD")[1]},
+            "GBP": {"rate": tax_rate_for_currency("GBP")[0], "label": tax_rate_for_currency("GBP")[1]},
         },
         "payment_methods": PAYMENT_METHODS,
         "netbanking_banks": NETBANKING_BANKS,
@@ -503,6 +594,7 @@ class CheckoutRequest:
     plan_id: str
     billing_cycle: str
     mode: str
+    provider: str
     payment_method: str
     requested_currency: str | None
     card_token: str
@@ -520,6 +612,7 @@ class CheckoutRequest:
     customer_email: str
     customer_phone: str
     auto_renew: bool
+    return_origin: str
 
 
 def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
@@ -563,8 +656,33 @@ def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
     requested_currency: str | None = None
     if raw_currency is not None and str(raw_currency).strip():
         requested_currency = str(raw_currency).strip().upper()
-        if requested_currency not in ("INR", "USD"):
-            raise BillingError("INVALID_CURRENCY", "currency must be 'INR' or 'USD'.", 400)
+        if requested_currency not in SUPPORTED_CURRENCIES:
+            raise BillingError("INVALID_CURRENCY", "currency must be 'INR', 'USD', or 'GBP'.", 400)
+
+    raw_provider = str(body.get("provider") or "").strip().lower()
+    if raw_provider and raw_provider not in SUPPORTED_GATEWAYS:
+        raise BillingError("INVALID_GATEWAY", "provider must be 'razorpay' or 'stripe'.", 400)
+    if raw_provider:
+        provider = raw_provider
+    elif requested_currency == "GBP":
+        provider = "stripe"
+    else:
+        provider = psp_provider_name()
+
+    if provider == "razorpay" and requested_currency == "GBP":
+        raise BillingError(
+            "STRIPE_REQUIRED_FOR_GBP",
+            "UK GBP (£) payments are processed via Stripe. Select Stripe as your gateway or switch currency to USD/INR.",
+            400,
+        )
+    if provider == "stripe" and payment_method in INR_ONLY_METHODS:
+        raise BillingError(
+            "RAZORPAY_REQUIRED_FOR_METHOD",
+            f"Payment method '{payment_method}' is available on Razorpay (INR). Switch gateway to Razorpay or choose Cards.",
+            400,
+        )
+    if provider == "stripe" and payment_method == "all":
+        payment_method = "card"
 
     card_token = str(body.get("card_token") or body.get("preset_id") or "").strip()
     cardholder_name = str(body.get("cardholder_name") or "").strip()[:80]
@@ -602,12 +720,19 @@ def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
     customer_email = str(body.get("customer_email") or "").strip()[:120]
     customer_phone = re.sub(r"[^+\d]", "", str(body.get("customer_phone") or "").strip())[:16]
     auto_renew = bool(body.get("auto_renew", False))
+    raw_origin = str(body.get("return_origin") or "").strip().rstrip("/")
+    return_origin = (
+        raw_origin
+        if re.match(r"^https?://[A-Za-z0-9.\-:]+$", raw_origin)
+        else (os.getenv("TECTONIC_PUBLIC_URL") or "http://localhost:5173").strip().rstrip("/")
+    )
 
     return CheckoutRequest(
         user_id=user_id,
         plan_id=plan_id,
         billing_cycle=cycle,
         mode=effective_mode,
+        provider=provider,
         payment_method=payment_method,
         requested_currency=requested_currency,
         card_token=card_token,
@@ -625,6 +750,7 @@ def _parse_checkout(user_id: str, body: dict[str, Any]) -> CheckoutRequest:
         customer_email=customer_email,
         customer_phone=customer_phone,
         auto_renew=auto_renew,
+        return_origin=return_origin,
     )
 
 
@@ -665,7 +791,7 @@ def calculate_checkout_quote(
     cur = (currency or "").strip().upper()
     if not cur:
         cur = "INR" if (payment_method in INR_ONLY_METHODS or pid == "starter") else str(pricing.get("currency") or "USD").upper()
-    if cur not in ("USD", "INR"):
+    if cur not in SUPPORTED_CURRENCIES:
         cur = "USD"
     if payment_method in INR_ONLY_METHODS and cur != "INR":
         raise BillingError(
@@ -678,6 +804,7 @@ def calculate_checkout_quote(
     if pid == "starter":
         duration_days = int(pricing.get("trial_days") or 7)
         trial_ends_at = now + duration_days * 86400
+        unit_label = "₹1" if cur == "INR" else ("£1" if cur == "GBP" else "$1")
         return {
             "plan_id": "starter",
             "billing_cycle": "trial_7d",
@@ -699,15 +826,16 @@ def calculate_checkout_quote(
             "total_cents": 100,
             "refunded_cents": 100,
             "refund_status": "refunded",
-            "refund_note": f"{'₹1' if cur == 'INR' else '$1'} card tokenization charge — auto-refunded after verification.",
+            "refund_note": f"{unit_label} card tokenization charge — auto-refunded after verification.",
             "auto_renew": bool(auto_renew),
             "period_start": now,
             "next_renewal_at": trial_ends_at,
         }
 
     duration_days = 365 if cycle == "annual" else 30
-    monthly_rate = int(pricing["inr_monthly_cents"] if cur == "INR" else pricing["monthly_cents"])
-    annual_rate = int(pricing["inr_annual_cents"] if cur == "INR" else pricing["annual_cents"])
+    cur_prefix = "inr_" if cur == "INR" else ("gbp_" if cur == "GBP" else "")
+    monthly_rate = int(pricing[f"{cur_prefix}monthly_cents"])
+    annual_rate = int(pricing[f"{cur_prefix}annual_cents"])
 
     if cycle == "annual":
         base_cents = monthly_rate * 12
@@ -751,14 +879,10 @@ def calculate_checkout_quote(
                     remaining_ratio = max(0.0, min(1.0, (sub_expires - now) / total_period))
                     prev_pricing = get_plan_pricing().get(previous_plan_id, {})
                     prev_cycle = str(sub.get("billing_cycle") or "monthly").lower()
-                    if cur == "INR":
-                        prev_value = int(
-                            prev_pricing.get("inr_annual_cents" if prev_cycle == "annual" else "inr_monthly_cents", 0)
-                        )
-                    else:
-                        prev_value = int(
-                            prev_pricing.get("annual_cents" if prev_cycle == "annual" else "monthly_cents", 0)
-                        )
+                    prev_prefix = "inr_" if cur == "INR" else ("gbp_" if cur == "GBP" else "")
+                    prev_value = int(
+                        prev_pricing.get(f"{prev_prefix}{'annual' if prev_cycle == 'annual' else 'monthly'}_cents", 0)
+                    )
                     unused_credit = int(round(prev_value * remaining_ratio))
                     proration_credit_cents = min(plan_subtotal_cents, unused_credit)
                     credit_remaining_cents = max(0, unused_credit - proration_credit_cents)
@@ -1017,10 +1141,11 @@ def _process_demo_checkout(
             payment_method=req.payment_method,
             auto_renew=req.auto_renew,
         )
+    gateway_label = "Stripe Demo Simulator" if req.provider == "stripe" else "Razorpay Demo Simulator"
     enriched_details = _enrich_method_details_with_quote(
         desc["details"],
         quote,
-        gateway_label="Razorpay Demo Simulator",
+        gateway_label=gateway_label,
         user_id=req.user_id,
         customer_name=req.cardholder_name or "Demo Subscriber",
         customer_email=req.customer_email,
@@ -1368,6 +1493,86 @@ def _extract_razorpay_payment_metadata(payment: dict[str, Any]) -> dict[str, Any
     }
 
 
+def _finalize_live_payment_record(
+    *,
+    tx: dict[str, Any],
+    provider: str,
+    meta: dict[str, Any],
+    payment_id: str | None = None,
+    order_id: str | None = None,
+    subscription_id: str | None = None,
+    source: str,
+) -> dict[str, Any]:
+    """Atomically settle a verified Razorpay or Stripe payment, save masked method, and unlock plan once."""
+    pm_prefix = "pm_str_" if provider == "stripe" else "pm_rzp_"
+    pm_id = f"{pm_prefix}{uuid.uuid4().hex[:10]}"
+    existing_details = dict(tx.get("method_details") or {})
+    merged_tx_details = {**existing_details, **meta["details"]}
+
+    updated_tx, newly_completed = BillingRepository.complete_transaction_once(
+        tx["id"],
+        payment_method_id=pm_id if not tx.get("payment_method_id") else None,
+        payment_method_type=meta["method_type"],
+        card_brand=meta["brand"],
+        card_last4=meta["last4"],
+        psp_order_id=order_id or tx.get("psp_order_id"),
+        psp_payment_id=payment_id or tx.get("psp_payment_id"),
+        psp_subscription_id=subscription_id or tx.get("psp_subscription_id"),
+        method_details=merged_tx_details,
+    )
+
+    pm = None
+    if newly_completed:
+        pm = BillingRepository.save_payment_method(
+            method_id=pm_id,
+            user_id=tx["user_id"],
+            provider=provider,
+            mode="live",
+            brand=meta["brand"],
+            last4=meta["last4"],
+            exp_month=meta["exp_month"],
+            exp_year=meta["exp_year"],
+            cardholder_name=meta["cardholder_name"],
+            psp_payment_method_id=meta["psp_payment_method_id"] or payment_id or tx["id"],
+            method_type=meta["method_type"],
+            display_label=meta["display_label"],
+            details=meta["details"],
+        )
+        duration_days = 7 if tx["plan_id"] == "starter" else (365 if tx["billing_cycle"] == "annual" else 30)
+        inv = merged_tx_details.get("invoice") if isinstance(merged_tx_details.get("invoice"), dict) else {}
+        entitlements.activate_paid_subscription(
+            tx["user_id"],
+            tx["plan_id"],
+            duration_days=duration_days,
+            auto_renew=bool(inv.get("auto_renew", True)),
+            billing_cycle=tx.get("billing_cycle"),
+            currency=tx.get("currency"),
+        )
+        _audit_billing_event(
+            f"BILLING_{provider.upper()}_{source.upper()}_ACTIVATED",
+            tx["user_id"],
+            {
+                "plan_id": tx["plan_id"],
+                "tx_id": tx["id"],
+                "payment_id": payment_id,
+                "method": meta["method_type"],
+            },
+        )
+    else:
+        existing_pms = BillingRepository.list_payment_methods(tx["user_id"])
+        pm = existing_pms[0] if existing_pms else None
+
+    return {
+        "status": "succeeded",
+        "mode": "live",
+        "provider": provider,
+        "already_processed": not newly_completed,
+        "transaction": updated_tx,
+        "payment_method": pm,
+        "plan_status": entitlements.plan_status(tx["user_id"]),
+    }
+
+
 def _complete_razorpay_payment_record(
     *,
     tx: dict[str, Any],
@@ -1394,120 +1599,148 @@ def _complete_razorpay_payment_record(
         )
 
     meta = _extract_razorpay_payment_metadata(payment)
-    pm_id = f"pm_rzp_{uuid.uuid4().hex[:10]}"
-    existing_details = dict(tx.get("method_details") or {})
-    merged_tx_details = {**existing_details, **meta["details"]}
-
-    # Atomically claim completion first so concurrent /verify and /webhook never double-activate.
-    updated_tx, newly_completed = BillingRepository.complete_transaction_once(
-        tx["id"],
-        payment_method_id=pm_id if not tx.get("payment_method_id") else None,
-        payment_method_type=meta["method_type"],
-        card_brand=meta["brand"],
-        card_last4=meta["last4"],
-        psp_order_id=order_id or tx.get("psp_order_id"),
-        psp_payment_id=payment_id or tx.get("psp_payment_id"),
-        psp_subscription_id=subscription_id or tx.get("psp_subscription_id"),
-        method_details=merged_tx_details,
+    return _finalize_live_payment_record(
+        tx=tx,
+        provider="razorpay",
+        meta=meta,
+        payment_id=payment_id,
+        order_id=order_id,
+        subscription_id=subscription_id,
+        source=source,
     )
 
-    pm = None
-    if newly_completed:
-        pm = BillingRepository.save_payment_method(
-            method_id=pm_id,
-            user_id=tx["user_id"],
-            provider="razorpay",
-            mode="live",
-            brand=meta["brand"],
-            last4=meta["last4"],
-            exp_month=meta["exp_month"],
-            exp_year=meta["exp_year"],
-            cardholder_name=meta["cardholder_name"],
-            psp_payment_method_id=meta["psp_payment_method_id"] or payment_id,
-            method_type=meta["method_type"],
-            display_label=meta["display_label"],
-            details=meta["details"],
-        )
-        duration_days = 7 if tx["plan_id"] == "starter" else (365 if tx["billing_cycle"] == "annual" else 30)
-        inv = merged_tx_details.get("invoice") if isinstance(merged_tx_details.get("invoice"), dict) else {}
-        entitlements.activate_paid_subscription(
-            tx["user_id"],
-            tx["plan_id"],
-            duration_days=duration_days,
-            auto_renew=bool(inv.get("auto_renew", True)),
-            billing_cycle=tx.get("billing_cycle"),
-            currency=tx.get("currency"),
-        )
-        _audit_billing_event(
-            f"BILLING_RAZORPAY_{source.upper()}_ACTIVATED",
-            tx["user_id"],
-            {
-                "plan_id": tx["plan_id"],
-                "tx_id": tx["id"],
-                "payment_id": payment_id,
-                "method": meta["method_type"],
-            },
-        )
-    else:
-        existing_pms = BillingRepository.list_payment_methods(tx["user_id"])
-        pm = existing_pms[0] if existing_pms else None
 
+def _stripe_request(
+    method: str,
+    path: str,
+    form_body: dict[str, str] | None = None,
+    params: list[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Call Stripe REST API v1 using form-urlencoded payloads and Secret Key."""
+    secret = stripe_secret_key()
+    if not secret:
+        raise BillingError("STRIPE_NOT_CONFIGURED", "Stripe secret key is not configured.", 503)
+
+    url = f"{STRIPE_API_BASE}{path}"
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.request(
+                method.upper(),
+                url,
+                headers={"Authorization": f"Bearer {secret}", "Accept": "application/json"},
+                data=form_body,
+                params=params,
+            )
+    except httpx.HTTPError as exc:
+        raise BillingError("STRIPE_NETWORK_ERROR", f"Could not reach Stripe API: {exc}", 502) from exc
+
+    data: dict[str, Any] = {}
+    try:
+        parsed = resp.json()
+        if isinstance(parsed, dict):
+            data = parsed
+    except Exception:
+        data = {}
+
+    if resp.status_code >= 400:
+        err = data.get("error") if isinstance(data.get("error"), dict) else {}
+        desc = err.get("message") or data.get("message") or f"Stripe API error ({resp.status_code})"
+        code = err.get("code") or "STRIPE_API_ERROR"
+        raise BillingError(str(code), str(desc), 502 if resp.status_code >= 500 else 400)
+
+    return data
+
+
+def _extract_stripe_payment_metadata(session_obj: dict[str, Any]) -> dict[str, Any]:
+    """Build masked payment method metadata from a paid Stripe Checkout Session or PaymentIntent."""
+    pi = session_obj.get("payment_intent")
+    pm = pi.get("payment_method") if isinstance(pi, dict) else {}
+    card = pm.get("card") if isinstance(pm, dict) and isinstance(pm.get("card"), dict) else {}
+    brand = str(card.get("brand") or "Card").strip().title() or "Card"
+    last4 = str(card.get("last4") or "0000").strip()
+    if not re.fullmatch(r"\d{4}", last4):
+        last4 = "0000"
+    exp_month = int(card.get("exp_month") or 12)
+    exp_year = int(card.get("exp_year") or 2029)
+    pm_id = str(pm.get("id") or (pi.get("id") if isinstance(pi, dict) else "") or session_obj.get("id") or "")
+    label = f"{brand} •••• {last4}" if last4 != "0000" else f"Stripe · {brand}"
     return {
-        "status": "succeeded",
-        "mode": "live",
-        "provider": "razorpay",
-        "already_processed": not newly_completed,
-        "transaction": updated_tx,
-        "payment_method": pm,
-        "plan_status": entitlements.plan_status(tx["user_id"]),
+        "method_type": "card",
+        "brand": brand,
+        "last4": last4,
+        "exp_month": exp_month,
+        "exp_year": exp_year,
+        "cardholder_name": str((session_obj.get("customer_details") or {}).get("name") or "").strip()[:80],
+        "display_label": label,
+        "psp_payment_method_id": pm_id,
+        "details": {"method": "card", "provider": "stripe", "network": brand, "last4": last4},
     }
 
 
-def _process_live_checkout(
+def _create_stripe_checkout_session(
     req: CheckoutRequest,
+    tx_id: str,
+    invoice: str,
     amount_cents: int,
     currency: str,
     quote: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create a pending server-authoritative Razorpay checkout session (or redirect to Demo if keys absent)."""
-    provider = psp_provider_name()
-    tx_id = f"tx_live_{uuid.uuid4().hex[:12]}"
-    invoice = _invoice_number("live")
+    from .db import UserRepository
 
-    if not psp_configured():
-        session_id = f"cs_{provider}_{uuid.uuid4().hex[:14]}"
-        required_keys = "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET"
-        should_redirect = redirect_live_to_demo()
-        return {
-            "status": "redirect_demo" if should_redirect else "psp_unconfigured",
-            "redirect_to_demo": should_redirect,
-            "mode": "live",
-            "provider": provider,
-            "quote": quote,
-            "message": (
-                "Razorpay API keys are not configured yet — redirecting payment authorization to Demo Simulator "
-                "(tax, proration, tokenization refund & invoice are computed live)."
-                if should_redirect
-                else f"Razorpay Gateway requires server keys ({required_keys}) before collecting real payments."
-            ),
-            "checkout_session_preview": {
-                "session_id": session_id,
-                "plan_id": req.plan_id,
-                "billing_cycle": req.billing_cycle,
-                "payment_method": req.payment_method,
-                "amount_cents": amount_cents,
-                "currency": currency,
-                "metadata": {"tx_id": tx_id, "user_id": req.user_id, "plan_id": req.plan_id},
-                "verify_endpoint": "/api/billing/razorpay/verify",
-                "webhook_activation": "/api/billing/webhook (X-Razorpay-Signature verified)",
-            },
-        }
+    user = UserRepository.get_by_id(req.user_id) or {}
+    plan_label = get_plan_pricing()[req.plan_id]["plan_id"].title()
+    cycle_label = "7-Day Trial Verification (Auto-Refunded)" if req.plan_id == "starter" else f"{req.billing_cycle.title()} Plan"
 
-    if provider == "razorpay":
-        return _create_razorpay_checkout_session(req, tx_id, invoice, amount_cents, currency, quote=quote)
+    origin = req.return_origin or "http://localhost:5173"
+    success_url = f"{origin}/?billing_stripe_status=success&tx_id={tx_id}&session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin}/?billing_stripe_status=cancelled&tx_id={tx_id}"
 
-    # Generic / Stripe-compatible pending session
-    session_id = f"cs_{provider}_{uuid.uuid4().hex[:14]}"
+    form_data: dict[str, str] = {
+        "mode": "payment",
+        "payment_method_types[0]": "card",
+        "line_items[0][price_data][currency]": currency.lower(),
+        "line_items[0][price_data][unit_amount]": str(amount_cents),
+        "line_items[0][price_data][product_data][name]": f"Tectonic {plan_label} ({cycle_label})",
+        "line_items[0][quantity]": "1",
+        "client_reference_id": tx_id,
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "metadata[tx_id]": tx_id,
+        "metadata[user_id]": req.user_id,
+        "metadata[plan_id]": req.plan_id,
+        "metadata[billing_cycle]": req.billing_cycle,
+        "metadata[currency]": currency,
+        "metadata[invoice_number]": invoice,
+        "metadata[auto_renew]": "true" if req.auto_renew else "false",
+    }
+    cust_email = req.customer_email or str(user.get("email") or "").strip()
+    if cust_email and "@" in cust_email:
+        form_data["customer_email"] = cust_email
+
+    session_res = _stripe_request("POST", "/checkout/sessions", form_body=form_data)
+    stripe_session_id = str(session_res.get("id") or "").strip()
+    checkout_url = str(session_res.get("url") or "").strip()
+    if not stripe_session_id:
+        raise BillingError("STRIPE_SESSION_ERROR", "Stripe did not return a Checkout Session id.", 502)
+
+    if quote is None:
+        quote = calculate_checkout_quote(
+            user_id=req.user_id,
+            plan_id=req.plan_id,
+            billing_cycle=req.billing_cycle,
+            currency=currency,
+            payment_method="card",
+            auto_renew=req.auto_renew,
+        )
+    str_details = _enrich_method_details_with_quote(
+        {"preferred_method": "card", "provider": "stripe", "auto_renew": bool(req.auto_renew)},
+        quote,
+        gateway_label="Stripe Checkout",
+        user_id=req.user_id,
+        customer_name=req.cardholder_name or str(user.get("username") or "Tectonic User"),
+        customer_email=cust_email,
+    )
+
     tx = BillingRepository.create_transaction(
         tx_id=tx_id,
         user_id=req.user_id,
@@ -1516,23 +1749,166 @@ def _process_live_checkout(
         amount_cents=amount_cents,
         currency=currency,
         mode="live",
-        provider=provider,
+        provider="stripe",
         status="pending",
         invoice_number=invoice,
-        card_brand=req.card_brand,
-        card_last4=req.card_last4,
-        payment_method_type=req.payment_method,
-        psp_session_id=session_id,
+        card_brand="STRIPE",
+        card_last4="0000",
+        payment_method_type="card",
+        psp_session_id=stripe_session_id,
+        method_details=str_details,
     )
-    _audit_billing_event("BILLING_LIVE_SESSION_CREATED", req.user_id, {"plan_id": req.plan_id, "session_id": session_id})
+    _audit_billing_event(
+        "BILLING_STRIPE_SESSION_CREATED",
+        req.user_id,
+        {"plan_id": req.plan_id, "tx_id": tx_id, "session_id": stripe_session_id, "currency": currency},
+    )
     return {
         "status": "pending",
         "mode": "live",
-        "provider": provider,
-        "session_id": session_id,
+        "provider": "stripe",
+        "session_id": stripe_session_id,
+        "tx_id": tx_id,
         "transaction": tx,
-        "message": "Checkout session created. Awaiting verified PSP webhook confirmation.",
+        "stripe": {
+            "session_id": stripe_session_id,
+            "checkout_url": checkout_url,
+            "publishable_key": stripe_publishable_key(),
+            "amount": amount_cents,
+            "currency": currency,
+        },
+        "message": "Stripe Checkout Session created. Complete card payment on Stripe's hosted page.",
     }
+
+
+def verify_stripe_session(user_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Retrieve a Stripe Checkout Session server-side, verify payment_status == 'paid', and activate plan."""
+    reject_raw_card_fields(body)
+    if not stripe_secret_key():
+        raise BillingError("STRIPE_NOT_CONFIGURED", "Stripe secret key is not configured.", 503)
+
+    tx_id = str(body.get("tx_id") or "").strip()
+    session_id = str(body.get("session_id") or body.get("stripe_session_id") or "").strip()
+    if not session_id and not tx_id:
+        raise BillingError("MISSING_STRIPE_SESSION", "session_id or tx_id is required.", 400)
+
+    tx = BillingRepository.get_transaction(tx_id, user_id=user_id) if tx_id else None
+    if tx is None and session_id:
+        tx = BillingRepository.get_transaction_by_psp_ref(session_id=session_id)
+        if tx and tx["user_id"] != user_id:
+            tx = None
+    if tx is None:
+        raise BillingError("TRANSACTION_NOT_FOUND", "Matching Stripe transaction not found for this account.", 404)
+
+    target_session_id = session_id or str(tx.get("psp_session_id") or "")
+    if not target_session_id:
+        raise BillingError("MISSING_STRIPE_SESSION", "No Stripe Checkout Session ID associated with transaction.", 400)
+
+    if tx["status"] == "succeeded":
+        existing_pms = BillingRepository.list_payment_methods(user_id)
+        return {
+            "status": "succeeded",
+            "mode": "live",
+            "provider": "stripe",
+            "already_processed": True,
+            "transaction": tx,
+            "payment_method": existing_pms[0] if existing_pms else None,
+            "plan_status": entitlements.plan_status(user_id),
+        }
+
+    session_obj = _stripe_request(
+        "GET",
+        f"/checkout/sessions/{target_session_id}",
+        params=[("expand[]", "payment_intent.payment_method")],
+    )
+    payment_status = str(session_obj.get("payment_status") or "").strip().lower()
+    if payment_status != "paid":
+        raise BillingError(
+            "PAYMENT_NOT_PAID",
+            f"Stripe session status is '{payment_status or 'unpaid'}', expected 'paid'.",
+            402,
+        )
+
+    amt = session_obj.get("amount_total")
+    cur = str(session_obj.get("currency") or "").strip().upper()
+    if amt is not None and int(amt) != int(tx["amount_cents"]):
+        raise BillingError(
+            "AMOUNT_MISMATCH",
+            f"Stripe paid amount ({amt}) does not match order amount ({tx['amount_cents']}).",
+            400,
+        )
+    if cur and cur != str(tx["currency"]).upper():
+        raise BillingError(
+            "CURRENCY_MISMATCH",
+            f"Stripe currency ({cur}) does not match order currency ({tx['currency']}).",
+            400,
+        )
+
+    meta = _extract_stripe_payment_metadata(session_obj)
+    pi = session_obj.get("payment_intent")
+    pi_id = str(pi.get("id") if isinstance(pi, dict) else pi or target_session_id)
+    return _finalize_live_payment_record(
+        tx=tx,
+        provider="stripe",
+        meta=meta,
+        payment_id=pi_id,
+        source="verify",
+    )
+
+
+def _process_live_checkout(
+    req: CheckoutRequest,
+    amount_cents: int,
+    currency: str,
+    quote: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a pending server-authoritative Razorpay or Stripe checkout session (or redirect to Demo)."""
+    provider = req.provider if req.provider in SUPPORTED_GATEWAYS else psp_provider_name()
+    tx_id = f"tx_live_{uuid.uuid4().hex[:12]}"
+    invoice = _invoice_number("live", provider=provider)
+
+    if not psp_configured(provider):
+        session_id = f"cs_{provider}_{uuid.uuid4().hex[:14]}"
+        gateway_title = "Stripe" if provider == "stripe" else "Razorpay"
+        required_keys = (
+            "STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET"
+            if provider == "stripe"
+            else "RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET"
+        )
+        should_redirect = redirect_live_to_demo()
+        return {
+            "status": "redirect_demo" if should_redirect else "psp_unconfigured",
+            "redirect_to_demo": should_redirect,
+            "mode": "live",
+            "provider": provider,
+            "quote": quote,
+            "message": (
+                f"{gateway_title} API keys are not configured yet — redirecting payment authorization to Demo Simulator "
+                "(tax, proration, tokenization refund & invoice are computed live)."
+                if should_redirect
+                else f"{gateway_title} Gateway requires server keys ({required_keys}) before collecting real payments."
+            ),
+            "checkout_session_preview": {
+                "session_id": session_id,
+                "provider": provider,
+                "plan_id": req.plan_id,
+                "billing_cycle": req.billing_cycle,
+                "payment_method": req.payment_method,
+                "amount_cents": amount_cents,
+                "currency": currency,
+                "metadata": {"tx_id": tx_id, "user_id": req.user_id, "plan_id": req.plan_id},
+                "verify_endpoint": "/api/billing/stripe/verify" if provider == "stripe" else "/api/billing/razorpay/verify",
+                "webhook_activation": (
+                    "/api/billing/webhook (Stripe-Signature verified)"
+                    if provider == "stripe"
+                    else "/api/billing/webhook (X-Razorpay-Signature verified)"
+                ),
+            },
+        }
+
+    if provider == "razorpay":
+        return _create_razorpay_checkout_session(req, tx_id, invoice, amount_cents, currency, quote=quote)
+    return _create_stripe_checkout_session(req, tx_id, invoice, amount_cents, currency, quote=quote)
 
 
 def _create_razorpay_checkout_session(
@@ -1932,7 +2308,8 @@ def _handle_razorpay_webhook_event(event: dict[str, Any], event_id: str) -> dict
 
 def handle_webhook(raw_body: bytes, sig_header: str | None, event_id_header: str | None = None) -> dict[str, Any]:
     """Verify signed Razorpay or Stripe webhook event, deduplicate replays, and activate paid subscription."""
-    secret = webhook_secret()
+    is_stripe_sig = bool(sig_header and "=" in sig_header and "," in sig_header)
+    secret = webhook_secret("stripe" if is_stripe_sig else "razorpay")
     if not secret:
         raise BillingError("WEBHOOK_SECRET_NOT_CONFIGURED", "Webhook secret is not configured on server.", 503)
 
@@ -1958,49 +2335,83 @@ def handle_webhook(raw_body: bytes, sig_header: str | None, event_id_header: str
             return {"received": True, "duplicate": True, "event_id": event_id}
         return _handle_razorpay_webhook_event(event, event_id)
 
-    # Stripe-compatible webhook schema: {"id": "evt_...", "type": "...", "data": {...}}
+    # Stripe webhook schema: {"id": "evt_...", "type": "...", "data": {...}}
     event_id = str(event.get("id") or "").strip()
     event_type = str(event.get("type") or "").strip()
     if not event_id or not event_type:
         raise BillingError("INVALID_WEBHOOK_EVENT", "Webhook payload missing event id or type.", 400)
 
-    is_new = BillingRepository.record_webhook_event_if_new(event_id, psp_provider_name())
+    is_new = BillingRepository.record_webhook_event_if_new(event_id, "stripe")
     if not is_new:
         return {"received": True, "duplicate": True, "event_id": event_id}
 
     data = event.get("data") or {}
     obj = data.get("object") if isinstance(data.get("object"), dict) else data
     metadata = obj.get("metadata") if isinstance(obj, dict) else {}
-    tx_id = str((metadata or {}).get("tx_id") or obj.get("tx_id") or "").strip()
+    session_id = str(obj.get("id") or "").strip() or None
+    tx_id = str((metadata or {}).get("tx_id") or obj.get("client_reference_id") or obj.get("tx_id") or "").strip()
     user_id = str((metadata or {}).get("user_id") or "").strip()
     plan_id = str((metadata or {}).get("plan_id") or "").strip().lower()
     billing_cycle = str((metadata or {}).get("billing_cycle") or "monthly").strip().lower()
     pricing = get_plan_pricing()
 
-    if event_type in ("checkout.session.completed", "payment_intent.succeeded", "invoice.paid"):
-        newly_activated = True
-        if tx_id:
-            tx = BillingRepository.get_transaction(tx_id)
-            if tx:
-                user_id = user_id or tx["user_id"]
-                plan_id = plan_id or tx["plan_id"]
-                billing_cycle = tx.get("billing_cycle") or billing_cycle
-                _, newly_activated = BillingRepository.complete_transaction_once(tx_id)
-        if newly_activated and user_id and plan_id in pricing and pricing[plan_id]["billing_supported"]:
-            duration_days = 7 if plan_id == "starter" else (365 if billing_cycle == "annual" else 30)
-            entitlements.activate_paid_subscription(user_id, plan_id, duration_days=duration_days)
-            _audit_billing_event("BILLING_WEBHOOK_ACTIVATED", user_id, {"event_id": event_id, "plan_id": plan_id})
-        return {"received": True, "duplicate": False, "event_id": event_id, "activated": bool(user_id and plan_id and newly_activated)}
+    tx = BillingRepository.get_transaction(tx_id) if tx_id else None
+    if tx is None and session_id:
+        tx = BillingRepository.get_transaction_by_psp_ref(session_id=session_id)
 
-    if event_type in ("payment_intent.payment_failed", "charge.failed") and tx_id:
+    if event_type in ("checkout.session.completed", "payment_intent.succeeded", "invoice.paid"):
+        if tx is not None:
+            meta = _extract_stripe_payment_metadata(obj) if isinstance(obj, dict) else {
+                "method_type": "card",
+                "brand": "Stripe",
+                "last4": "0000",
+                "exp_month": 12,
+                "exp_year": 2029,
+                "cardholder_name": "",
+                "display_label": "Stripe Card",
+                "psp_payment_method_id": session_id or tx["id"],
+                "details": {"method": "card", "provider": "stripe"},
+            }
+            pi = obj.get("payment_intent") if isinstance(obj, dict) else None
+            pi_id = str(pi.get("id") if isinstance(pi, dict) else pi or obj.get("id") or tx["id"])
+            res = _finalize_live_payment_record(
+                tx=tx,
+                provider="stripe",
+                meta=meta,
+                payment_id=pi_id,
+                source="webhook",
+            )
+            return {
+                "received": True,
+                "duplicate": False,
+                "event_id": event_id,
+                "activated": not res.get("already_processed", False),
+            }
+
+        if user_id and plan_id in pricing and pricing[plan_id]["billing_supported"]:
+            duration_days = 7 if plan_id == "starter" else (365 if billing_cycle == "annual" else 30)
+            entitlements.activate_paid_subscription(user_id, plan_id, duration_days=duration_days, billing_cycle=billing_cycle)
+            _audit_billing_event("BILLING_WEBHOOK_ACTIVATED", user_id, {"event_id": event_id, "plan_id": plan_id})
+            return {"received": True, "duplicate": False, "event_id": event_id, "activated": True}
+        return {"received": True, "duplicate": False, "event_id": event_id, "activated": False}
+
+    if event_type in ("payment_intent.payment_failed", "charge.failed") and tx is not None and tx["status"] != "succeeded":
         BillingRepository.update_transaction(
-            tx_id,
+            tx["id"],
             status="declined",
             failure_code=str(obj.get("failure_code") or "payment_failed"),
-            failure_message=str(obj.get("failure_message") or "Payment failed at gateway."),
+            failure_message=str(obj.get("failure_message") or "Payment failed at Stripe."),
         )
 
-    return {"received": True, "duplicate": False, "event_id": event_id}
+    if event_type in ("charge.refunded",) and tx is not None:
+        BillingRepository.update_transaction(
+            tx["id"],
+            status="refunded",
+            failure_code="refunded",
+            failure_message="Payment refunded at Stripe.",
+        )
+
+    return {"received": True, "duplicate": False, "event_id": event_id, "activated": False}
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
