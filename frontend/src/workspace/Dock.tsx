@@ -53,22 +53,22 @@ function DockIcon({
     return r ? x - (r.left + r.width / 2) : Infinity;
   });
   const sizeTarget = useTransform(distance, [-RANGE, 0, RANGE], [baseSize, maxSize, baseSize], { clamp: true });
-  const size = useSpring(sizeTarget, { mass: 0.1, stiffness: 170, damping: 14 });
+  const size = useSpring(sizeTarget, { mass: 0.12, stiffness: 220, damping: 18 });
   const glyph = useTransform(size, (s) => s * 0.46);
 
   const running = !closed;
   const label = solo ? `${def.title} · click to go back to all windows` : def.title;
 
   return (
-    <div className="relative flex shrink-0 flex-col items-center">
+    <div className="relative flex shrink-0 flex-col items-center justify-end">
       <AnimatePresence>
         {magnify && hover && (
           <motion.span
-            initial={{ opacity: 0, y: 4, scale: 0.96 }}
+            initial={{ opacity: 0, y: 6, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.96 }}
+            exit={{ opacity: 0, y: 4, scale: 0.94 }}
             transition={{ duration: 0.12 }}
-            className="glass pointer-events-none absolute -top-9 hidden md:inline-flex h-6 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text)]"
+            className="glass pointer-events-none absolute -top-10 z-30 hidden h-6 items-center whitespace-nowrap rounded-lg border border-white/15 px-2.5 text-[11.5px] font-medium leading-none text-[var(--studio-text)] shadow-lg md:inline-flex"
           >
             {label}
           </motion.span>
@@ -77,7 +77,11 @@ function DockIcon({
       <motion.button
         ref={ref}
         type="button"
-        style={magnify ? { width: size, height: size, background: TILES[id] } : { width: baseSize, height: baseSize, background: TILES[id] }}
+        style={
+          magnify
+            ? { width: size, height: size, background: TILES[id], transformOrigin: 'bottom center' }
+            : { width: baseSize, height: baseSize, background: TILES[id] }
+        }
         whileTap={{ scale: 0.88 }}
         onHoverStart={() => magnify && setHover(true)}
         onHoverEnd={() => setHover(false)}
@@ -90,23 +94,33 @@ function DockIcon({
         }}
         aria-label={!magnify ? `Switch to ${def.title}` : solo ? `Back to all windows from ${def.title}` : `Open ${def.title} full size`}
         aria-pressed={magnify ? solo : focused}
-        title={def.title}
-        className={`relative flex items-center justify-center rounded-[24%] shadow-[0_6px_14px_-6px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.35)] ${minimized ? 'opacity-80' : ''} ${(magnify ? solo : focused && running) ? 'ring-2 ring-sky-300/80 ring-offset-1 ring-offset-transparent' : ''}`}
+        title={magnify ? undefined : def.title}
+        className={`relative flex items-center justify-center rounded-[26%] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.55),inset_0_1px_0.5px_rgba(255,255,255,0.42)] transition-shadow ${
+          minimized ? 'opacity-80' : ''
+        } ${(magnify ? solo : focused && running) ? 'ring-2 ring-sky-300/85 ring-offset-1 ring-offset-transparent' : ''}`}
       >
         <motion.span
           style={magnify ? { width: glyph, height: glyph } : { width: baseSize * 0.46, height: baseSize * 0.46 }}
           className="flex items-center justify-center"
         >
-          <Icon className="h-full w-full text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]" strokeWidth={2} style={id === 'sandbox' ? { color: '#4ADE80' } : undefined} />
+          <Icon className="h-full w-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.38)]" strokeWidth={2} style={id === 'sandbox' ? { color: '#4ADE80' } : undefined} />
         </motion.span>
         {def.DockBadge && (
-          <span className="absolute -right-1 -top-1">
+          <span className="pointer-events-none absolute -right-1 -top-1">
             <def.DockBadge />
           </span>
         )}
       </motion.button>
-      {/* Running indicator */}
-      <span className={`mt-1 h-1 w-1 rounded-full transition-opacity ${running ? 'bg-[var(--studio-text)] opacity-70' : 'opacity-0'}`} />
+      {/* Active / running dot indicator */}
+      <span
+        className={`mt-1 h-1 rounded-full transition-all ${
+          running
+            ? focused || solo
+              ? 'w-2.5 bg-sky-300 shadow-[0_0_6px_rgba(125,211,252,0.85)]'
+              : 'w-1 bg-[var(--studio-text)] opacity-75'
+            : 'w-1 opacity-0'
+        }`}
+      />
     </div>
   );
 }
@@ -127,23 +141,39 @@ function useViewportWidth(): number {
 export function Dock({ onSelectAgent: _onSelectAgent }: { onSelectAgent?: (id: string) => void }) {
   const mouseX = useMotionValue(Infinity);
   const viewportWidth = useViewportWidth();
-  const { isMobile, baseSize, maxSize, magnify } = getDockGeometry(viewportWidth);
+  const { isMobile, baseSize, maxSize, magnify, shelfHeight, gap } = getDockGeometry(viewportWidth);
 
   return (
-    <footer className="pointer-events-none fixed bottom-1.5 sm:bottom-2 inset-x-2 z-30 flex justify-center">
-      <motion.nav
-        onMouseMove={(e) => { if (magnify) mouseX.set(e.clientX); }}
-        onMouseLeave={() => mouseX.set(Infinity)}
-        aria-label="Dock"
-        style={{ height: isMobile ? 54 : 62 }}
-        className={`dock-shelf pointer-events-auto flex max-w-full items-end overflow-x-auto no-scrollbar rounded-[18px] sm:rounded-[20px] pb-1 ${
-          isMobile ? 'gap-1.5 px-2' : 'gap-2.5 px-2.5'
-        }`}
-      >
-        {ALL_WINDOWS.map((id) => (
-          <DockIcon key={id} id={id} mouseX={mouseX} baseSize={baseSize} maxSize={maxSize} magnify={magnify} />
-        ))}
-      </motion.nav>
+    <footer className="pointer-events-none fixed inset-x-2 bottom-2 z-30 flex justify-center overflow-visible">
+      <div className="relative flex max-w-full items-end overflow-visible">
+        {/* Frosted glass shelf stays fixed at baseline while magnified desktop icons rise smoothly above it */}
+        <div
+          aria-hidden="true"
+          style={{ height: shelfHeight }}
+          className="dock-shelf pointer-events-none absolute inset-x-0 bottom-0 rounded-[20px] sm:rounded-[22px]"
+        />
+        <motion.nav
+          onMouseMove={(e) => { if (magnify) mouseX.set(e.clientX); }}
+          onMouseLeave={() => mouseX.set(Infinity)}
+          aria-label="Dock"
+          style={{ gap, minHeight: shelfHeight }}
+          className={`pointer-events-auto relative z-10 flex max-w-full items-end pb-1.5 ${
+            isMobile ? 'overflow-x-auto no-scrollbar px-2.5' : 'overflow-visible px-3'
+          }`}
+        >
+          {ALL_WINDOWS.map((id) => (
+            <div key={id} className="flex shrink-0 items-end" style={{ gap }}>
+              {id === 'knowledge' && (
+                <span
+                  aria-hidden="true"
+                  className="mb-2.5 hidden h-7 w-px shrink-0 rounded-full bg-white/15 sm:block"
+                />
+              )}
+              <DockIcon id={id} mouseX={mouseX} baseSize={baseSize} maxSize={maxSize} magnify={magnify} />
+            </div>
+          ))}
+        </motion.nav>
+      </div>
     </footer>
   );
 }

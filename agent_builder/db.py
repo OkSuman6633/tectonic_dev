@@ -429,6 +429,34 @@ def init_db() -> None:
                 """,
                 (now_ts,),
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS mcp_servers (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    org_id TEXT NOT NULL DEFAULT 'default',
+                    name TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    tool_prefix TEXT NOT NULL DEFAULT '',
+                    transport TEXT NOT NULL,
+                    url TEXT NOT NULL DEFAULT '',
+                    command TEXT NOT NULL DEFAULT '',
+                    args_json TEXT NOT NULL DEFAULT '[]',
+                    headers_encrypted TEXT NOT NULL DEFAULT '',
+                    env_encrypted TEXT NOT NULL DEFAULT '',
+                    header_hints_json TEXT NOT NULL DEFAULT '{}',
+                    env_hints_json TEXT NOT NULL DEFAULT '{}',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    status TEXT NOT NULL DEFAULT 'connected',
+                    last_error TEXT,
+                    tools_json TEXT NOT NULL DEFAULT '[]',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    last_connected_at REAL
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_mcp_servers_user_created ON mcp_servers(user_id, created_at ASC);")
 
         _migrate_legacy_data(conn)
 
@@ -2298,3 +2326,195 @@ class EmailVerificationRepository:
         with _db_lock:
             with conn:
                 conn.execute("DELETE FROM email_verifications WHERE LOWER(email) = LOWER(?)", (email.strip(),))
+
+
+# --- McpServerRepository --------------------------------------------------------------------------
+class McpServerRepository:
+    """Persistent, multi-tenant registry of user-connected MCP servers (synced with GCS)."""
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        for src, dst, default in (
+            ("args_json", "args", []),
+            ("tools_json", "tools", []),
+            ("header_hints_json", "header_hints", {}),
+            ("env_hints_json", "env_hints", {}),
+        ):
+            raw = d.pop(src, None)
+            try:
+                d[dst] = json.loads(raw) if raw else default
+            except Exception:
+                d[dst] = default
+        d["enabled"] = bool(d.get("enabled", 1))
+        return d
+
+    @staticmethod
+    def list_by_user(user_id: str) -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        owner = (user_id or "local").strip() or "local"
+        rows = conn.execute(
+            "SELECT * FROM mcp_servers WHERE user_id = ? ORDER BY created_at ASC",
+            (owner,),
+        ).fetchall()
+        return [McpServerRepository._row_to_dict(r) for r in rows]
+
+    @staticmethod
+    def get(user_id: str, server_id: str) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        owner = (user_id or "local").strip() or "local"
+        row = conn.execute(
+            "SELECT * FROM mcp_servers WHERE id = ? AND user_id = ?",
+            (server_id, owner),
+        ).fetchone()
+        return McpServerRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def create(
+        *,
+        server_id: str,
+        user_id: str,
+        org_id: str = "default",
+        name: str,
+        slug: str,
+        tool_prefix: str,
+        transport: str,
+        url: str = "",
+        command: str = "",
+        args: list[str] | None = None,
+        headers_encrypted: str = "",
+        env_encrypted: str = "",
+        header_hints: dict[str, str] | None = None,
+        env_hints: dict[str, str] | None = None,
+        enabled: bool = True,
+        status: str = "connected",
+        last_error: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        owner = (user_id or "local").strip() or "local"
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO mcp_servers (
+                        id, user_id, org_id, name, slug, tool_prefix, transport,
+                        url, command, args_json, headers_encrypted, env_encrypted,
+                        header_hints_json, env_hints_json, enabled, status, last_error,
+                        tools_json, created_at, updated_at, last_connected_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        server_id,
+                        owner,
+                        (org_id or "default").strip() or "default",
+                        name.strip(),
+                        slug.strip(),
+                        tool_prefix.strip(),
+                        transport.strip(),
+                        url.strip(),
+                        command.strip(),
+                        json.dumps(list(args or [])),
+                        headers_encrypted,
+                        env_encrypted,
+                        json.dumps(dict(header_hints or {})),
+                        json.dumps(dict(env_hints or {})),
+                        1 if enabled else 0,
+                        status,
+                        last_error,
+                        json.dumps(list(tools or [])),
+                        now,
+                        now,
+                        now if status == "connected" else None,
+                    ),
+                )
+        _cloud_sync(immediate=True)
+        created = McpServerRepository.get(owner, server_id)
+        if created is None:
+            raise RuntimeError(f"Failed to persist MCP server {server_id}")
+        return created
+
+    @staticmethod
+    def update(
+        user_id: str,
+        server_id: str,
+        *,
+        name: str | None = None,
+        transport: str | None = None,
+        url: str | None = None,
+        command: str | None = None,
+        args: list[str] | None = None,
+        headers_encrypted: str | None = None,
+        env_encrypted: str | None = None,
+        header_hints: dict[str, str] | None = None,
+        env_hints: dict[str, str] | None = None,
+        enabled: bool | None = None,
+        status: str | None = None,
+        last_error: str | None = ...,  # type: ignore[assignment]
+        tools: list[dict[str, Any]] | None = None,
+        touch_connected_at: bool = False,
+    ) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        owner = (user_id or "local").strip() or "local"
+        existing = conn.execute(
+            "SELECT * FROM mcp_servers WHERE id = ? AND user_id = ?",
+            (server_id, owner),
+        ).fetchone()
+        if existing is None:
+            return None
+        now = time.time()
+        new_name = name.strip() if name is not None else existing["name"]
+        new_transport = transport.strip() if transport is not None else existing["transport"]
+        new_url = url.strip() if url is not None else existing["url"]
+        new_command = command.strip() if command is not None else existing["command"]
+        new_args = json.dumps(list(args)) if args is not None else existing["args_json"]
+        new_hdr_enc = headers_encrypted if headers_encrypted is not None else existing["headers_encrypted"]
+        new_env_enc = env_encrypted if env_encrypted is not None else existing["env_encrypted"]
+        new_hdr_hints = json.dumps(dict(header_hints)) if header_hints is not None else existing["header_hints_json"]
+        new_env_hints = json.dumps(dict(env_hints)) if env_hints is not None else existing["env_hints_json"]
+        new_enabled = (1 if enabled else 0) if enabled is not None else existing["enabled"]
+        new_status = status if status is not None else existing["status"]
+        new_error = existing["last_error"] if last_error is ... else last_error
+        new_tools = json.dumps(list(tools)) if tools is not None else existing["tools_json"]
+        new_connected_at = now if touch_connected_at else existing["last_connected_at"]
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE mcp_servers
+                    SET name = ?, transport = ?, url = ?, command = ?, args_json = ?,
+                        headers_encrypted = ?, env_encrypted = ?, header_hints_json = ?, env_hints_json = ?,
+                        enabled = ?, status = ?, last_error = ?, tools_json = ?,
+                        updated_at = ?, last_connected_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        new_name, new_transport, new_url, new_command, new_args,
+                        new_hdr_enc, new_env_enc, new_hdr_hints, new_env_hints,
+                        new_enabled, new_status, new_error, new_tools,
+                        now, new_connected_at, server_id, owner,
+                    ),
+                )
+        _cloud_sync(immediate=True)
+        return McpServerRepository.get(owner, server_id)
+
+    @staticmethod
+    def delete(user_id: str, server_id: str) -> bool:
+        init_db()
+        conn = get_connection()
+        owner = (user_id or "local").strip() or "local"
+        with _db_lock:
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM mcp_servers WHERE id = ? AND user_id = ?",
+                    (server_id, owner),
+                )
+        if cur.rowcount > 0:
+            _cloud_sync(immediate=True)
+            return True
+        return False

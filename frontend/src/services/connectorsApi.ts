@@ -3,7 +3,80 @@
  * agentic workflow then uses that connection. Credentials go straight to the platform vault over this
  * API — never into a chat message — so the AI model, the session history and the telemetry never see them.
  */
-import type { ConnectionSummary, ConnectorNotice, ConnectorSpec } from '../types/connectors';
+import type {
+  ConnectMcpPayload,
+  ConnectionSummary,
+  ConnectorNotice,
+  ConnectorSpec,
+  McpServerSummary,
+  McpToolInfo,
+  McpTransport,
+} from '../types/connectors';
+
+// --- MCP Server Connectors (/connectors/mcp*) --------------------------------------------------
+export const fetchMcpServers = async (): Promise<McpServerSummary[]> => {
+  const res = await fetch('/connectors/mcp');
+  if (!res.ok) throw new Error(await errorText(res));
+  return (await res.json()).servers ?? [];
+};
+
+export const testMcpServer = async (
+  body: { transport?: McpTransport; url?: string; command?: string; args?: string[]; headers?: Record<string, string>; env?: Record<string, string> },
+): Promise<{ ok: boolean; transport: McpTransport; tools: McpToolInfo[]; tool_count: number }> => {
+  const res = await fetch('/connectors/mcp/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await errorText(res));
+  return res.json();
+};
+
+export const connectMcpServer = async (body: ConnectMcpPayload): Promise<McpServerSummary> => {
+  const res = await fetch('/connectors/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await errorText(res));
+  return (await res.json()).server as McpServerSummary;
+};
+
+export const importMcpConfigJson = async (
+  configJson: string,
+): Promise<{ servers: McpServerSummary[]; errors: Array<{ name?: string; message: string }> }> => {
+  const res = await fetch('/connectors/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ config_json: configJson }),
+  });
+  if (!res.ok) throw new Error(await errorText(res));
+  return res.json();
+};
+
+export const refreshMcpServer = async (serverId: string): Promise<McpServerSummary> => {
+  const res = await fetch(`/connectors/mcp/${encodeURIComponent(serverId)}/refresh`, { method: 'POST' });
+  if (!res.ok) throw new Error(await errorText(res));
+  return (await res.json()).server as McpServerSummary;
+};
+
+export const updateMcpServer = async (
+  serverId: string,
+  body: Partial<ConnectMcpPayload> & { enabled?: boolean },
+): Promise<McpServerSummary> => {
+  const res = await fetch(`/connectors/mcp/${encodeURIComponent(serverId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await errorText(res));
+  return (await res.json()).server as McpServerSummary;
+};
+
+export const disconnectMcpServer = async (serverId: string): Promise<void> => {
+  const res = await fetch(`/connectors/mcp/${encodeURIComponent(serverId)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(await errorText(res));
+};
 
 let catalog: Promise<ConnectorSpec[]> | null = null;
 

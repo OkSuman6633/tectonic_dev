@@ -237,20 +237,28 @@ export const BackLeftComputeCluster = memo(function BackLeftComputeCluster({
 }: {
   isDark?: boolean;
 }) {
+  const mcpScreenTex = useMemo(() => getWorkstationScreenTexture('console-right', isDark), [isDark]);
+
   return (
     <group>
-      {/* Compact Auxiliary Cabinet tucked between corridor and back-left tower */}
+      {/* Dedicated MCP Gateway Auxiliary Console tucked between corridor and back-left tower */}
       <group position={[-3.32, 0, -1.52]}>
         <RoundedBox args={[0.56, 1.02, 0.56]} radius={0.035} smoothness={2} position={[0, 0.51, 0]} castShadow receiveShadow>
           <meshStandardMaterial color={isDark ? '#475569' : '#9EAFBF'} roughness={0.32} metalness={isDark ? 0.82 : 0.68} />
         </RoundedBox>
-        <mesh position={[0.285, 0.52, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <planeGeometry args={[0.42, 0.78]} />
-          <meshStandardMaterial color={isDark ? '#0C121E' : '#141E2C'} roughness={0.5} />
-        </mesh>
-        <mesh position={[0.29, 0.78, 0]}>
-          <boxGeometry args={[0.014, 0.05, 0.26]} />
-          <meshStandardMaterial color="#FBBF24" emissive="#F59E0B" emissiveIntensity={2.0} />
+        <group position={[0.29, 0.54, 0]} rotation={[0, Math.PI / 2, 0]}>
+          <ReactiveScreen
+            moduleIds={['mcp']}
+            size={[0.44, 0.78]}
+            position={[0, 0, 0]}
+            texture={mcpScreenTex}
+            idleEmissiveIntensity={isDark ? 0.52 : 0.42}
+            fallbackEmissive="#00E5FF"
+          />
+        </group>
+        <mesh position={[0.295, 0.96, 0]}>
+          <boxGeometry args={[0.014, 0.05, 0.28]} />
+          <meshStandardMaterial color="#38E8FF" emissive="#00E5FF" emissiveIntensity={2.0} />
         </mesh>
       </group>
 

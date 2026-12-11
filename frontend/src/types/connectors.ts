@@ -68,3 +68,45 @@ export interface ConnectorNoticeView {
   /** The user asked the agent to continue after connecting. */
   continued?: boolean;
 }
+
+export type McpTransport = 'streamable_http' | 'sse' | 'stdio';
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  input_schema?: Record<string, unknown>;
+}
+
+export interface McpServerSummary {
+  id: string;
+  user_id: string;
+  org_id: string;
+  name: string;
+  slug: string;
+  tool_prefix: string;
+  transport: McpTransport;
+  url: string;
+  command: string;
+  args: string[];
+  header_hints: Record<string, string>;
+  env_hints: Record<string, string>;
+  enabled: boolean;
+  status: 'connected' | 'error' | 'paused';
+  last_error?: string | null;
+  tools: McpToolInfo[];
+  tool_count: number;
+  created_at?: number;
+  updated_at?: number;
+  last_connected_at?: number | null;
+}
+
+export interface ConnectMcpPayload {
+  name: string;
+  transport: McpTransport;
+  url?: string;
+  command?: string;
+  args?: string[];
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  verify_live?: boolean;
+}

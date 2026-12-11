@@ -33,21 +33,38 @@ export function getDockGeometry(viewportWidth: number): {
   baseSize: number;
   maxSize: number;
   magnify: boolean;
+  shelfHeight: number;
+  gap: number;
 } {
   const isMobile = viewportWidth > 0 && viewportWidth < MOBILE_BREAKPOINT_PX;
   const isCompact = viewportWidth > 0 && viewportWidth < COMPACT_DOCK_BREAKPOINT_PX;
+  const isNarrowDesktop = viewportWidth >= MOBILE_BREAKPOINT_PX && viewportWidth < 1024;
   if (isMobile) {
     return {
       isMobile: true,
-      baseSize: isCompact ? 38 : 40,
-      maxSize: isCompact ? 38 : 40,
+      baseSize: isCompact ? 36 : 38,
+      maxSize: isCompact ? 36 : 38,
       magnify: false,
+      shelfHeight: 54,
+      gap: 6,
+    };
+  }
+  if (isNarrowDesktop) {
+    return {
+      isMobile: false,
+      baseSize: 36,
+      maxSize: 52,
+      magnify: true,
+      shelfHeight: 52,
+      gap: 6,
     };
   }
   return {
     isMobile: false,
-    baseSize: 44,
-    maxSize: 66,
+    baseSize: 42,
+    maxSize: 60,
     magnify: true,
+    shelfHeight: 58,
+    gap: 9,
   };
 }

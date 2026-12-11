@@ -117,7 +117,7 @@ const HUB_MODULES = new Set(['guardrails', 'intent_detection']);
 const CONTENT_MODULES = new Set(['image_generation', 'promptops']);
 const MEMORY_MODULES = new Set(['short_term_memory', 'long_term_memory', 'agentic_rag', 'vector_db']);
 const PROCESS_MODULES = new Set(['auditability', 'finops']);
-const TOOL_MODULES = new Set(['tool_orchestration', 'connectors', 'external_connectors']);
+const TOOL_MODULES = new Set(['tool_orchestration', 'connectors', 'external_connectors', 'mcp']);
 
 export function moduleZoneKind(moduleId: string): CampusZoneKind {
   if (MEMORY_MODULES.has(moduleId)) return 'memory';
@@ -566,13 +566,29 @@ export function layoutOffice(order: string[], agents: Record<string, AgentMeta>,
     stationZoneIds[m] = contentZone.id;
   });
 
-  // TOOL ORCHESTRATION (tool_orchestration -> Central Processing Core, connectors -> Operator Console)
-  placeOnExternalPlatform(grouped.tools, toolsZone, [
-    { ox: -0.15, oz: -0.35, standDx: -2.2, standDz: 0.2, yaw: Math.PI / 2 },
-    { ox: -3.85, oz: 2.0, standDx: 0.95, standDz: -0.3, yaw: -Math.PI / 2 },
-    { ox: -3.35, oz: -1.55, standDx: 0.95, standDz: 0.45, yaw: -Math.PI * 0.72 },
+  // TOOL ORCHESTRATION (tool_orchestration -> Central Processing Core, connectors -> Operator Console, mcp -> MCP Gateway)
+  const toolsSlotById: Record<string, StationSlot> = {
+    tool_orchestration: { ox: -0.15, oz: -0.35, standDx: -2.2, standDz: 0.2, yaw: Math.PI / 2 },
+    external_connectors: { ox: -3.85, oz: 2.0, standDx: 0.95, standDz: -0.3, yaw: -Math.PI / 2 },
+    connectors: { ox: -3.85, oz: 2.0, standDx: 0.95, standDz: -0.3, yaw: -Math.PI / 2 },
+    mcp: { ox: -3.35, oz: -1.55, standDx: 0.95, standDz: 0.45, yaw: -Math.PI * 0.72 },
+  };
+  const fallbackToolSlots: StationSlot[] = [
+    toolsSlotById.tool_orchestration,
+    toolsSlotById.external_connectors,
+    toolsSlotById.mcp,
     { ox: -1.55, oz: 2.25, standDx: -0.75, standDz: -0.95, yaw: Math.PI * 0.22 },
-  ]);
+  ];
+  grouped.tools.forEach((m, idx) => {
+    const slot = toolsSlotById[m] ?? fallbackToolSlots[idx % fallbackToolSlots.length];
+    const sx = toolsZone.center[0] + slot.ox;
+    const sy = toolsZone.height;
+    const sz = toolsZone.center[2] + slot.oz;
+    stations[m] = [sx, sy, sz];
+    stationStandPoints[m] = [sx + slot.standDx, sy, sz + slot.standDz];
+    stationFacings[m] = slot.yaw;
+    stationZoneIds[m] = toolsZone.id;
+  });
 
   // Living office amenity corners inside the central human office
   const satellites: SatellitePad[] = [

@@ -99,3 +99,139 @@ async def notices(after: int = 0, project: str | None = None) -> dict:
     module = _module()
     return {"notices": module.notices(_owner(), after_seq=after, team=project or None),
             "latest": module.latest_notice_seq()}
+
+
+# --- Persistent User MCP Server Connectors (/connectors/mcp*) --------------------------------------
+@router.get("/mcp")
+async def list_mcp_servers() -> dict:
+    """List every MCP server connected by the active account (persists until disconnected)."""
+    from agent_builder import mcp_connectors
+
+    return {"servers": mcp_connectors.list_servers(_owner())}
+
+
+@router.post("/mcp/test")
+async def test_mcp_server(body: dict = Body(...)) -> dict:
+    """Live handshake + tool discovery test before saving an MCP server."""
+    from agent_builder import mcp_connectors
+
+    try:
+        url = str(body.get("url") or "")
+        command = str(body.get("command") or "")
+        transport = mcp_connectors._normalize_transport(body.get("transport"), url=url, command=command)
+        if transport in ("streamable_http", "sse"):
+            url = mcp_connectors._validate_url(url)
+            args: list[str] = []
+        else:
+            command, args = mcp_connectors._validate_stdio(command, body.get("args"))
+        headers = mcp_connectors._clean_kv_dict(body.get("headers"), "headers")
+        env = mcp_connectors._clean_kv_dict(body.get("env"), "env")
+        tools = await mcp_connectors.probe_mcp_server(
+            transport=transport,
+            url=url,
+            command=command,
+            args=args,
+            headers=headers,
+            env=env,
+        )
+        return {"ok": True, "transport": transport, "tools": tools, "tool_count": len(tools)}
+    except mcp_connectors.McpConnectionError as exc:
+        raise HTTPException(400, {"code": "mcp_connection_failed", "message": str(exc)}) from None
+
+
+@router.post("/mcp")
+async def connect_mcp_server(body: dict = Body(...)) -> dict:
+    """Connect and persist one MCP server (or batch-import Claude/Copilot ``mcpServers`` JSON)."""
+    from agent_builder import mcp_connectors
+
+    owner = _owner()
+    config_json = body.get("config_json")
+    has_batch = config_json is not None or any(k in body for k in ("mcpServers", "mcp_servers", "servers"))
+    if has_batch:
+        try:
+            specs = mcp_connectors.parse_mcp_config_json(config_json if config_json is not None else body)
+        except mcp_connectors.McpConnectionError as exc:
+            raise HTTPException(400, {"code": "invalid_mcp_config", "message": str(exc)}) from None
+
+        created: list[dict] = []
+        errors: list[dict] = []
+        for spec in specs:
+            try:
+                srv = await mcp_connectors.connect_server(
+                    user_id=owner,
+                    name=spec["name"],
+                    transport=spec.get("transport"),
+                    url=str(spec.get("url") or ""),
+                    command=str(spec.get("command") or ""),
+                    args=spec.get("args"),
+                    headers=spec.get("headers"),
+                    env=spec.get("env"),
+                    verify_live=bool(body.get("verify_live", True)),
+                )
+                created.append(srv)
+            except mcp_connectors.McpConnectionError as exc:
+                errors.append({"name": spec.get("name"), "message": str(exc)})
+        if not created and errors:
+            raise HTTPException(400, {"code": "mcp_connection_failed", "message": errors[0]["message"], "errors": errors})
+        return {"status": "connected", "servers": created, "errors": errors}
+
+    try:
+        server = await mcp_connectors.connect_server(
+            user_id=owner,
+            name=str(body.get("name") or ""),
+            transport=body.get("transport"),
+            url=str(body.get("url") or ""),
+            command=str(body.get("command") or ""),
+            args=body.get("args"),
+            headers=body.get("headers"),
+            env=body.get("env"),
+            verify_live=bool(body.get("verify_live", True)),
+        )
+        return {"status": "connected", "server": server}
+    except mcp_connectors.McpConnectionError as exc:
+        raise HTTPException(400, {"code": "mcp_connection_failed", "message": str(exc)}) from None
+
+
+@router.post("/mcp/{server_id}/refresh")
+async def refresh_mcp_server(server_id: str) -> dict:
+    """Re-verify connection and refresh discovered tools for an MCP server."""
+    from agent_builder import mcp_connectors
+
+    try:
+        server = await mcp_connectors.refresh_server(_owner(), server_id)
+        return {"status": "connected", "server": server}
+    except mcp_connectors.McpConnectionError as exc:
+        raise HTTPException(400, {"code": "mcp_connection_failed", "message": str(exc)}) from None
+
+
+@router.patch("/mcp/{server_id}")
+async def update_mcp_server(server_id: str, body: dict = Body(...)) -> dict:
+    """Enable/disable, rename, or update endpoints/credentials for an MCP server."""
+    from agent_builder import mcp_connectors
+
+    try:
+        server = await mcp_connectors.update_server(
+            _owner(),
+            server_id,
+            name=body.get("name"),
+            enabled=body.get("enabled") if "enabled" in body else None,
+            url=body.get("url") if "url" in body else None,
+            command=body.get("command") if "command" in body else None,
+            args=body.get("args") if "args" in body else None,
+            headers=body.get("headers") if "headers" in body else None,
+            env=body.get("env") if "env" in body else None,
+        )
+        return {"status": "updated", "server": server}
+    except mcp_connectors.McpConnectionError as exc:
+        raise HTTPException(400, {"code": "mcp_connection_failed", "message": str(exc)}) from None
+
+
+@router.delete("/mcp/{server_id}")
+async def disconnect_mcp_server(server_id: str) -> dict:
+    """Disconnect an MCP server, tear down live client session, and delete it."""
+    from agent_builder import mcp_connectors
+
+    removed = await mcp_connectors.disconnect_server(_owner(), server_id)
+    if not removed:
+        raise HTTPException(404, "MCP server connection not found")
+    return {"disconnected": True, "id": server_id}

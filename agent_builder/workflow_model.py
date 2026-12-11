@@ -20,7 +20,7 @@ from google.adk.models.lite_llm import LiteLlm
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools.agent_tool import AgentTool
 
-from . import model_router, model_settings, org_policy  # noqa: F401  (installs the per-user resolver on MODEL)
+from . import mcp_connectors, model_router, model_settings, org_policy  # noqa: F401  (installs the per-user resolver on MODEL)
 from .shared_libraries.constants import MODEL
 from .tracing import logger
 from .workspace import current_user
@@ -93,6 +93,10 @@ class WorkflowModelPlugin(BasePlugin):
     async def before_run_callback(self, *, invocation_context: Any) -> None:
         if getattr(invocation_context, "app_name", None) != BUILDER_APP:  # the Builder already uses MODEL
             bind_studio_model(getattr(invocation_context, "agent", None))
+        try:
+            mcp_connectors.bind_mcp_toolset(getattr(invocation_context, "agent", None))
+        except Exception as exc:
+            logger.debug("MCP toolset binding skipped: %s", exc)
 
         org_id = _caller_org_id()
         inv_id = str(getattr(invocation_context, "invocation_id", "") or id(invocation_context))

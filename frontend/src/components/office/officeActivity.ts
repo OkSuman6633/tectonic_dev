@@ -149,6 +149,7 @@ const WORK_TITLE_MAP: Record<string, string> = {
   tool_orchestration: 'Tool Orchestration',
   external_connectors: 'Connectors',
   connectors: 'Connectors',
+  mcp: 'MCP Gateway',
   auditability: 'Auditability',
   finops: 'FinOps',
   web_search: 'Web Research',
@@ -201,6 +202,7 @@ export function formatWorkName(
   if (/finops|cost|meter/.test(lower)) return 'FinOps';
   if (/audit/.test(lower)) return 'Auditability';
   if (/tool_orch|orchestrat/.test(lower)) return 'Tool Orchestration';
+  if (/^mcp(?:[_\s-]|$)|\bmcp\b/.test(lower)) return 'MCP Gateway';
   if (/connector/.test(lower)) return 'Connectors';
   if (/web_search|search|research/.test(lower)) return 'Web Research';
   if (/requirement/.test(lower)) return 'Requirements';
