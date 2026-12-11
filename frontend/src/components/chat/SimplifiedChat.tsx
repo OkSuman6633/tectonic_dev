@@ -284,22 +284,15 @@ export const SimplifiedChat: React.FC = () => {
       ref={rootRef}
       className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] text-slate-900 dark:text-[var(--studio-text)] transition-colors"
     >
-      {/* Ambient iOS-style refractive glow layer */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl"
-      />
+      {/* Ambient iOS-style refractive glow layer (isolated at z-0) */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <div className="absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl" />
+        <div className="absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl" />
+        <div className="absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl" />
+      </div>
 
       {/* Top Conversation Bar */}
-      <div className="relative z-20 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/80 dark:border-white/10 bg-white/55 dark:bg-slate-900/50 px-3 backdrop-blur-xl">
+      <div className="relative z-20 flex h-9 sm:h-10 shrink-0 items-center justify-between gap-2 border-b border-white/80 dark:border-white/10 bg-white/55 dark:bg-slate-900/50 px-2.5 sm:px-3 backdrop-blur-xl">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -354,20 +347,20 @@ export const SimplifiedChat: React.FC = () => {
           </div>
         )}
 
-        <div className="relative flex flex-1 flex-col min-w-0 overflow-hidden">
+        <div className="relative flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
           {/* Main Conversation Stream */}
           <div
             ref={scrollRef}
-            className="flex-1 overflow-y-auto px-3 py-4 sm:px-4 sm:py-6 md:px-8 no-scrollbar scroll-smooth"
+            className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5 sm:px-4 sm:py-5 md:px-8 no-scrollbar scroll-smooth"
           >
-        <div className="mx-auto max-w-3xl space-y-6 pb-44 sm:pb-36">
+        <div className="mx-auto max-w-3xl space-y-4 sm:space-y-6 pb-4">
           <AnimatePresence mode="popLayout">
             {isWelcome ? (
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96 }}
-                className="flex flex-col items-center pt-8 md:pt-14 text-center"
+                className="flex flex-col items-center pt-2 sm:pt-8 md:pt-12 text-center"
               >
                 {/* Gemini-style Hero Header */}
                 <div className="relative mb-6">
@@ -614,12 +607,12 @@ export const SimplifiedChat: React.FC = () => {
         </div>
       </div>
 
-      {/* Floating Bottom Section: Follow-ups + Glassmorphic Input Bar */}
-      <div className="absolute bottom-0 left-0 right-0 z-20 bg-gradient-to-t from-[#dff3ff] via-[#dff3ff]/95 dark:from-[#070b17] dark:via-[#070b17]/90 to-transparent pb-3 pt-4 sm:pb-4 sm:pt-6 px-2.5 sm:px-4 md:px-8 pointer-events-none">
-        <div className="mx-auto max-w-3xl pointer-events-auto">
+      {/* Flow-Anchored Bottom Composer: never floats over or superimposes messages/cards */}
+      <div className="relative z-30 shrink-0 border-t border-white/80 dark:border-white/10 bg-gradient-to-t from-[#dff3ff]/95 via-[#dff3ff]/85 dark:from-[#070b17]/95 dark:via-[#070b17]/85 to-transparent px-2 py-2 sm:px-4 sm:py-3 md:px-8 backdrop-blur-xl">
+        <div className="mx-auto max-w-3xl">
           {/* Follow-up suggestions */}
           {!isWelcome && !isChatLoading && (
-            <div className="mb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+            <div className="mb-2 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
               <span className="text-[11px] font-mono uppercase font-semibold text-slate-600 dark:text-slate-400 shrink-0">Next:</span>
               {followUps(lastAssistant).map((f, i) => (
                 <button
@@ -635,9 +628,9 @@ export const SimplifiedChat: React.FC = () => {
             </div>
           )}
 
-          {/* Mention Suggestions Popup */}
+          {/* Mention Suggestions Popup (strictly relative to anchor above input box) */}
           {mentionQuery !== undefined && (
-            <div className="mb-2">
+            <div className="relative mb-2">
               <MentionSuggestions
                 query={mentionQuery}
                 onSelect={(agent) => {
@@ -654,20 +647,20 @@ export const SimplifiedChat: React.FC = () => {
             onSubmit={handleSubmit}
             onDrop={attach.onDrop}
             onDragOver={(e) => e.preventDefault()}
-            className="group relative rounded-3xl border border-white/85 dark:border-white/15 bg-white/75 dark:bg-slate-900/65 hover:border-white dark:hover:border-white/25 focus-within:border-sky-500/70 dark:focus-within:border-sky-400/60 focus-within:ring-4 focus-within:ring-sky-500/15 shadow-[0_12px_36px_-8px_rgba(15,23,42,0.15),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_12px_36px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl backdrop-saturate-150 transition-all"
+            className="group relative rounded-2xl sm:rounded-3xl border border-white/85 dark:border-white/15 bg-white/80 dark:bg-slate-900/70 hover:border-white dark:hover:border-white/25 focus-within:border-sky-500/70 dark:focus-within:border-sky-400/60 focus-within:ring-4 focus-within:ring-sky-500/15 shadow-[0_12px_36px_-8px_rgba(15,23,42,0.15),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_12px_36px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl backdrop-saturate-150 transition-all"
           >
             {/* Top Toolbar Inside Bar */}
             <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/80 dark:border-white/[0.08] px-2.5 sm:px-3.5 py-1.5 text-xs">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2">
                 <AgentTargetPicker />
-                <span className="h-3 w-px bg-slate-300 dark:bg-white/10" />
+                <span className="hidden sm:inline h-3 w-px bg-slate-300 dark:bg-white/10" />
                 <SearchProviderPicker />
               </div>
 
               <button
                 type="button"
                 onClick={toggleAutopilot}
-                className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition-all ${
+                className={`flex shrink-0 items-center gap-1 rounded-full px-2 sm:px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition-all ${
                   autopilot
                     ? 'border border-sky-500/40 bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 shadow-[0_0_12px_-4px_rgba(14,165,233,0.65)]'
                     : 'border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white dark:hover:bg-white/10'
@@ -675,14 +668,14 @@ export const SimplifiedChat: React.FC = () => {
                 title="Autopilot automatically routes or constructs the needed agent"
               >
                 <Zap className={`h-2.5 w-2.5 ${autopilot ? 'fill-sky-500 text-sky-500 dark:fill-sky-400 dark:text-sky-400' : ''}`} />
-                <span>Autopilot</span>
+                <span className="hidden sm:inline">Autopilot</span>
                 <span>{autopilot ? 'On' : 'Off'}</span>
               </button>
             </div>
 
             {/* Attached file chips & errors */}
             {(attach.files.length > 0 || attach.error) && (
-              <div className="px-3.5 pt-2 space-y-1">
+              <div className="px-3 pt-1.5 space-y-1">
                 <AttachmentChips files={attach.files} onRemove={attach.remove} />
                 {attach.error && (
                   <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
@@ -693,11 +686,11 @@ export const SimplifiedChat: React.FC = () => {
             )}
 
             {/* Input Row */}
-            <div className="flex items-end gap-2 px-3 pb-2 pt-2">
+            <div className="flex items-end gap-1.5 sm:gap-2 px-2.5 sm:px-3 pb-1.5 pt-1.5 sm:pb-2 sm:pt-2">
               <AttachButton
                 onFiles={attach.add}
                 disabled={isChatLoading}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 hover:text-slate-950 hover:bg-slate-900/10 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full text-slate-600 hover:text-slate-950 hover:bg-slate-900/10 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
                 title="Attach images or documents (PDF, Word, Excel, PowerPoint, text, code, etc.)"
               >
                 <Paperclip className="h-4 w-4" />
@@ -717,33 +710,33 @@ export const SimplifiedChat: React.FC = () => {
                     ? 'Ask anything or describe an agent to build...'
                     : 'Message the Architect...'
                 }
-                className="flex-1 resize-none bg-transparent py-1.5 text-sm md:text-base text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none max-h-[180px] leading-relaxed"
+                className="flex-1 resize-none bg-transparent py-1.5 text-sm md:text-base text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none max-h-[160px] leading-relaxed"
               />
 
               {isChatLoading || isGeneratingAgent ? (
                 <button
                   type="button"
                   onClick={stopExecution}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-500 hover:bg-rose-600 active:scale-95 text-white shadow-md shadow-rose-500/35 transition-all group"
+                  className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-rose-500 hover:bg-rose-600 active:scale-95 text-white shadow-md shadow-rose-500/35 transition-all group"
                   title="Stop execution and free chat (Esc)"
                 >
-                  <Square className="h-4 w-4 fill-current group-hover:scale-90 transition-transform" />
+                  <Square className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-current group-hover:scale-90 transition-transform" />
                 </button>
               ) : (
                 <button
                   type="submit"
                   disabled={!inputVal.trim() && attach.files.length === 0}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-md shadow-sky-500/35 active:scale-95 transition-all disabled:opacity-30 disabled:shadow-none"
+                  className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-md shadow-sky-500/35 active:scale-95 transition-all disabled:opacity-30 disabled:shadow-none"
                   title="Send message (Enter)"
                 >
-                  <Send className="h-4 w-4" />
+                  <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 </button>
               )}
             </div>
           </form>
 
-          {/* Subtext */}
-          <div className="mt-2 text-center text-[10px] text-slate-600 dark:text-slate-400">
+          {/* Subtext hidden on mobile to maximize visible chat area */}
+          <div className="hidden sm:block mt-1.5 text-center text-[10px] text-slate-600 dark:text-slate-400">
             <span>Tectonic Architect · Autopilot AI Engine · Real-time 3D Sync</span>
           </div>
         </div>

@@ -16,6 +16,11 @@ import {
   KeyRound,
   Menu,
   X,
+  Sparkles,
+  Hammer,
+  Activity,
+  Bug,
+  Cpu,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useAgentStudioStore, type StudioTab } from './store/useAgentStudioStore';
@@ -35,36 +40,57 @@ import { cancelBillingCheckout, getPlan, verifyStripeSession } from './services/
 // Store code still asks for a "tab" (e.g. after a build: 'sandbox'); in the workspace that means "reveal this window".
 const TAB_TO_WINDOW: Record<StudioTab, WindowId> = { command: 'command', visualizer: 'blueprint', sandbox: 'sandbox', inspector: 'inspector' };
 
+const PRESET_ICONS: Record<PresetId, { icon: React.ComponentType<{ className?: string }>; color: string }> = {
+  studio: { icon: Sparkles, color: '#2DD4FF' },
+  build: { icon: Hammer, color: '#60A5FA' },
+  monitor: { icon: Activity, color: '#A78BFA' },
+  debug: { icon: Bug, color: '#34D399' },
+  platform: { icon: Cpu, color: '#FBBF24' },
+};
+
 function PresetSwitcher({ idSuffix = 'desktop', compact = false }: { idSuffix?: string; compact?: boolean }) {
   const preset = useWorkspaceStore((s) => s.preset);
   const { applyPreset, resetLayout } = useWorkspaceStore.getState();
   return (
-    <div className="flex h-7 shrink-0 items-center gap-1">
-      <div className="relative flex h-full items-center rounded-[9px] bg-white/[0.07] p-[2px] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.06)]">
-        {(Object.keys(PRESETS) as PresetId[]).map((id) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => applyPreset(id)}
-            title={PRESETS[id].description}
-            className={`relative z-10 flex h-full items-center whitespace-nowrap rounded-[7px] ${compact ? 'px-2.5 text-[11.5px]' : 'px-3 text-[12px]'} font-medium leading-none transition-colors ${preset === id ? 'text-[var(--studio-text)]' : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-secondary)]'
+    <div className="flex h-7 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
+      <div className="relative isolate flex h-full shrink-0 items-center rounded-[10px] border border-[var(--studio-border)] bg-[var(--studio-card)]/80 p-[2px]">
+        {(Object.keys(PRESETS) as PresetId[]).map((id) => {
+          const meta = PRESET_ICONS[id];
+          const Icon = meta.icon;
+          const active = preset === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => applyPreset(id)}
+              title={PRESETS[id].description}
+              className={`relative flex h-full shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] ${
+                compact ? 'px-2 text-[11px]' : 'px-2.5 text-[11.5px]'
+              } font-medium leading-none transition-colors ${
+                active ? 'text-[var(--studio-text)]' : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
               }`}
-          >
-            {preset === id && (
-              <motion.span
-                layoutId={`preset-pill-${idSuffix}`}
-                className="absolute inset-0 -z-10 rounded-[7px] bg-white/[0.16] shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_0.5px_0_rgba(255,255,255,0.2)]"
-                transition={{ type: 'spring', stiffness: 500, damping: 38 }}
-              />
-            )}
-            {PRESETS[id].label}
-          </button>
-        ))}
+            >
+              {active && (
+                <motion.span
+                  layoutId={`preset-pill-${idSuffix}`}
+                  className="pointer-events-none absolute inset-0 z-0 rounded-[7px] bg-[var(--studio-surface)] shadow-sm ring-1 ring-[var(--studio-border)]"
+                  transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-1">
+                <span style={{ color: active ? meta.color : 'currentColor' }} className="flex items-center">
+                  <Icon className="h-3 w-3 shrink-0" />
+                </span>
+                <span>{PRESETS[id].label}</span>
+              </span>
+            </button>
+          );
+        })}
       </div>
       <button
         type="button"
         onClick={resetLayout}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--studio-text-muted)] transition-colors hover:bg-white/[0.08] hover:text-[var(--studio-text)]"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-hover)] hover:text-[var(--studio-text)]"
         title="Reset this layout"
       >
         <RotateCcw className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -232,7 +258,7 @@ export const App: React.FC = () => {
     <div className="flex min-h-[100dvh] h-[100dvh] w-full max-w-[100vw] flex-col overflow-hidden font-sans text-[var(--studio-text)] transition-colors duration-300">
       {/* Top Navbar */}
       <header className="menu-bar relative z-30 flex h-11 shrink-0 items-center justify-between gap-2 px-2.5 sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3 lg:flex-initial">
+        <div className="flex min-w-0 shrink items-center gap-1.5 sm:gap-2.5">
           {/* Logo */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <div className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-gradient-to-br from-sky-300 via-sky-400 to-indigo-500 shadow-[0_2px_8px_-2px_rgba(45,212,255,0.6),inset_0_1px_0_rgba(255,255,255,0.4)]">
@@ -240,32 +266,32 @@ export const App: React.FC = () => {
             </div>
             <div className="flex items-baseline gap-2">
               <span className="typo-panel-heading text-[var(--studio-text)]">Tectonic</span>
-              <span className="hidden text-[12px] font-normal text-[var(--studio-text-muted)] xl:inline">Agent Studio</span>
+              <span className="hidden text-[12px] font-normal text-[var(--studio-text-muted)] 2xl:inline">Agent Studio</span>
             </div>
           </div>
 
           {/* Create Another Agent Button */}
           <button
             onClick={handleStartNewAgent}
-            className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-sky-400 px-2.5 sm:px-3 text-[12px] font-medium leading-none text-[#05222E] shadow-[0_2px_10px_-3px_rgba(45,212,255,0.7)] transition-colors hover:bg-sky-300"
+            className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-sky-400 px-2.5 text-[12px] font-medium leading-none text-[#05222E] shadow-[0_2px_10px_-3px_rgba(45,212,255,0.7)] transition-colors hover:bg-sky-300"
             title="Start fresh session to create another agent"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">New Chat</span>
+            <span className="hidden sm:inline lg:hidden xl:inline">New Chat</span>
           </button>
 
           {/* Created Agents Selector Dropdown */}
           <div ref={agentDropdownRef} className="relative min-w-0">
             <button
               onClick={() => setAgentDropdownOpen(!agentDropdownOpen)}
-              className="flex h-7 max-w-[140px] sm:max-w-[220px] items-center gap-1.5 rounded-full bg-white/[0.08] px-2 sm:px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.08)] transition-colors hover:bg-white/[0.13] hover:text-[var(--studio-text)]"
+              className="flex h-7 max-w-[125px] sm:max-w-[180px] lg:max-w-[145px] xl:max-w-[190px] items-center gap-1.5 rounded-full bg-white/[0.08] px-2 sm:px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.08)] transition-colors hover:bg-white/[0.13] hover:text-[var(--studio-text)]"
               title="Switch active agent in sandbox"
             >
               <Layers className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
               <span className="min-w-0 truncate">
                 {selectedAgent ? selectedAgent.name : 'Agents'}
               </span>
-              <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-indigo-500/20 px-1.5 font-mono text-[11px] sm:text-[12px] leading-none text-indigo-300">
+              <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-indigo-500/20 px-1.5 font-mono text-[11px] leading-none text-indigo-300">
                 {createdAgents.length}
               </span>
               <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
@@ -311,42 +337,42 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Center: workspace layout presets on lg+ */}
-        <div className="hidden lg:flex">
+        {/* Center: workspace layout presets on lg+, cleanly bounded so pills never collide */}
+        <div className="hidden lg:flex min-w-0 flex-1 items-center justify-center px-1">
           <PresetSwitcher idSuffix="desktop" />
         </div>
 
         {/* Right: Desktop controls + Mobile compact controls */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <button
             onClick={() => setShowEnvModal(true)}
-            className="hidden h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)] xl:flex"
+            className="hidden h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)] 2xl:flex"
             title="The model the Builder runs on (click to change it or add an API key)"
           >
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-            <span className="truncate">Builder · {builderModelLabel}</span>
+            <span className="max-w-[160px] truncate">Builder · {builderModelLabel}</span>
           </button>
 
           {/* Current plan + change plan */}
           <button
             onClick={() => setShowPlanModal(true)}
-            className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-white/[0.06] px-2 sm:px-3 text-[11.5px] sm:text-[12px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+            className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-white/[0.06] px-2 sm:px-2.5 text-[11.5px] sm:text-[12px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
             title="View or change your plan"
           >
             <Gem className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
-            <span className="max-w-[70px] sm:max-w-none truncate">{planName ?? 'Plan'}</span>
+            <span className="max-w-[68px] sm:max-w-[100px] truncate">{planName ?? 'Plan'}</span>
           </button>
 
           {/* Desktop utility icons */}
-          <div className="hidden lg:flex items-center gap-2">
+          <div className="hidden lg:flex items-center gap-1.5">
             {/* Developer API Keys & Docs Portal */}
             <button
               onClick={() => setShowApiKeysModal(true)}
-              className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
+              className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
               title="Manage API Keys & access Tectonic /v1 Developer API"
             >
               <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <span>API Keys</span>
+              <span className="hidden xl:inline">API Keys</span>
             </button>
 
             <button
@@ -470,8 +496,8 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Mobile / Tablet Preset Sub-bar: keeps all 5 workspaces 1-tap accessible below lg */}
-      <div className="menu-bar flex lg:hidden shrink-0 items-center justify-between overflow-x-auto no-scrollbar border-t border-white/[0.06] px-2.5 py-1.5">
+      {/* Mobile / Tablet Preset Sub-bar: keeps all 5 workspaces 1-tap accessible below lg without clipping */}
+      <div className="menu-bar relative z-20 flex lg:hidden w-full shrink-0 items-center justify-start sm:justify-center overflow-x-auto no-scrollbar border-t border-[var(--studio-border)] px-2 py-1.5">
         <PresetSwitcher idSuffix="mobile" compact />
       </div>
 

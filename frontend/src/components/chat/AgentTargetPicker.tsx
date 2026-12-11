@@ -176,9 +176,9 @@ export const AgentTargetPicker: React.FC = () => {
   };
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative z-40 min-w-0">
       <div className="flex items-center gap-1.5 min-w-0">
-        <span className="typo-metadata uppercase font-semibold tracking-wider text-slate-600 dark:text-slate-400 shrink-0">
+        <span className="hidden xs:inline typo-metadata uppercase font-semibold tracking-wider text-slate-600 dark:text-slate-400 shrink-0">
           To
         </span>
         <button
@@ -187,7 +187,7 @@ export const AgentTargetPicker: React.FC = () => {
           disabled={isChatLoading}
           aria-haspopup="listbox"
           aria-expanded={open}
-          className="flex items-center gap-1.5 min-w-0 max-w-[240px] text-[12px] px-2.5 py-1 rounded-full border border-white/90 dark:border-white/15 bg-white/75 dark:bg-white/[0.07] hover:bg-white dark:hover:bg-white/[0.12] text-slate-900 dark:text-slate-100 shadow-sm backdrop-blur-md disabled:opacity-50 transition-all font-medium active:scale-[0.98]"
+          className="flex items-center gap-1.5 min-w-0 max-w-[175px] sm:max-w-[240px] text-[11.5px] sm:text-[12px] px-2 sm:px-2.5 py-1 rounded-full border border-white/90 dark:border-white/15 bg-white/75 dark:bg-white/[0.07] hover:bg-white dark:hover:bg-white/[0.12] text-slate-900 dark:text-slate-100 shadow-sm backdrop-blur-md disabled:opacity-50 transition-all font-medium active:scale-[0.98]"
         >
           {current ? (
             <AtSign className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
@@ -195,7 +195,7 @@ export const AgentTargetPicker: React.FC = () => {
             <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
           )}
           <span className="font-mono truncate">{current ? current.id : 'agent_builder'}</span>
-          <span className="text-slate-500 dark:text-slate-400 text-[11px] font-normal shrink-0 hidden xs:inline">
+          <span className="text-slate-500 dark:text-slate-400 text-[11px] font-normal shrink-0 hidden sm:inline">
             {current ? KIND_LABEL[current.kind] : 'auto-routes'}
           </span>
           <ChevronDown className={`w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
@@ -213,7 +213,7 @@ export const AgentTargetPicker: React.FC = () => {
       </div>
 
       {open && (
-        <div className="absolute bottom-full mb-2 left-0 z-30 w-[min(420px,calc(100vw-48px))] overflow-hidden rounded-2xl border border-white/90 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.08)] animate-in fade-in slide-in-from-bottom-2 duration-150">
+        <div className="absolute bottom-full mb-2 left-0 z-50 w-[min(420px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-white/90 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.08)] animate-in fade-in slide-in-from-bottom-2 duration-150">
           <div className="flex items-center gap-2 px-3 py-2.5 border-b border-slate-900/10 dark:border-white/10 bg-white/50 dark:bg-white/[0.02]">
             <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
             <input
@@ -279,7 +279,7 @@ export const MentionSuggestions: React.FC<{
   if (hits.length === 0) return null;
   return (
     <ul
-      className="absolute bottom-full mb-2 left-0 z-30 w-[min(380px,calc(100vw-48px))] rounded-2xl border border-white/90 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.08)] p-1.5 space-y-0.5 animate-in fade-in slide-in-from-bottom-2 duration-150"
+      className="absolute bottom-full mb-2 left-0 z-50 w-[min(380px,calc(100vw-24px))] rounded-2xl border border-white/90 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.08)] p-1.5 space-y-0.5 animate-in fade-in slide-in-from-bottom-2 duration-150"
       role="listbox"
     >
       {hits.map((a) => (
