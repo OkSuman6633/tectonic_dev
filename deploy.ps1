@@ -129,6 +129,36 @@ function Ensure-EnvSecret($SecretName, $EnvVarName, $PromptLabel) {
 $smtpUserSecretExists = Ensure-EnvSecret "tectonic-smtp-user" "TECTONIC_SMTP_USER" "TECTONIC_SMTP_USER (service Gmail)"
 $smtpPassSecretExists = Ensure-EnvSecret "tectonic-smtp-app-password" "TECTONIC_SMTP_APP_PASSWORD" "TECTONIC_SMTP_APP_PASSWORD (16-char Gmail App Password)"
 
+# Optional billing secrets (synced silently from env/.env when present)
+$optionalBillingSecrets = @(
+    @{ Secret = "razorpay-key-id"; Env = "RAZORPAY_KEY_ID" },
+    @{ Secret = "razorpay-key-secret"; Env = "RAZORPAY_KEY_SECRET" },
+    @{ Secret = "razorpay-webhook-secret"; Env = "RAZORPAY_WEBHOOK_SECRET" },
+    @{ Secret = "stripe-secret-key"; Env = "STRIPE_SECRET_KEY" },
+    @{ Secret = "stripe-publishable-key"; Env = "STRIPE_PUBLISHABLE_KEY" },
+    @{ Secret = "stripe-webhook-secret"; Env = "STRIPE_WEBHOOK_SECRET" }
+)
+$billingSecretsSynced = @()
+foreach ($item in $optionalBillingSecrets) {
+    $sName = $item.Secret
+    $eName = $item.Env
+    $exists = gcloud secrets describe $sName --format="value(name)" 2>$null
+    if (-not $exists) {
+        $val = [Environment]::GetEnvironmentVariable($eName)
+        if ([string]::IsNullOrWhiteSpace($val) -and (Test-Path ".env")) {
+            $match = Select-String -Path ".env" -Pattern "^$eName=(.+)$" | Select-Object -First 1
+            if ($match) { $val = $match.Matches[0].Groups[1].Value.Trim().Trim('"').Trim("'") }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($val)) {
+            Write-Host "  Creating secret '$sName'..."
+            $val.Trim() | gcloud secrets create $sName --data-file=- 2>$null
+            $billingSecretsSynced += $sName
+        }
+    } else {
+        $billingSecretsSynced += $sName
+    }
+}
+
 # Step 3: Grant permissions
 Write-Host "[3/5] Setting up permissions..." -ForegroundColor Yellow
 $projectNumber = (gcloud projects describe $ProjectId --format="value(projectNumber)")
@@ -140,6 +170,7 @@ $secretsToBind = @("google-api-key", "tectonic-auth-secret")
 if ($apifySecretExists) { $secretsToBind += "apify-token" }
 if ($smtpUserSecretExists) { $secretsToBind += "tectonic-smtp-user" }
 if ($smtpPassSecretExists) { $secretsToBind += "tectonic-smtp-app-password" }
+$secretsToBind += $billingSecretsSynced
 foreach ($secret in $secretsToBind) {
     gcloud secrets add-iam-policy-binding $secret `
         --member="serviceAccount:$serviceAccount" `

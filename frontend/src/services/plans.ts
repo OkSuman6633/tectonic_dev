@@ -183,11 +183,24 @@ export function formatProjectReport(r: ProjectReport): string {
   ].join('\n');
 }
 
-// --- Subscription billing & multi-method checkout (Demo simulator + Razorpay Live Gateway) -----
+// --- Subscription billing & multi-method checkout (Demo simulator + Razorpay + Stripe) -----------
 export type BillingMode = 'demo' | 'live';
 export type BillingCycle = 'monthly' | 'annual' | 'trial_7d';
-export type CurrencyCode = 'INR' | 'USD';
+export type PaymentGatewayId = 'razorpay' | 'stripe';
+export type CurrencyCode = 'INR' | 'USD' | 'GBP';
 export type PaymentMethodId = 'all' | 'card' | 'upi' | 'netbanking' | 'wallet' | 'emi' | 'paylater';
+
+export interface GatewaySpec {
+  id: PaymentGatewayId;
+  label: string;
+  regions: string;
+  currencies: CurrencyCode[];
+  methods: PaymentMethodId[];
+  configured: boolean;
+  mode: 'test' | 'live' | 'unconfigured';
+  publishable_key?: string;
+  webhook_configured: boolean;
+}
 
 export interface PaymentMethodSpec {
   id: PaymentMethodId;
@@ -249,10 +262,14 @@ export interface PlanPriceSpec {
   annual_cents: number;
   inr_monthly_cents?: number;
   inr_annual_cents?: number;
+  gbp_monthly_cents?: number;
+  gbp_annual_cents?: number;
   monthly_display: string;
   annual_display: string;
   inr_monthly_display?: string;
   inr_annual_display?: string;
+  gbp_monthly_display?: string;
+  gbp_annual_display?: string;
   verification_display?: string;
   billing_supported: boolean;
   contact_sales: boolean;
@@ -331,8 +348,11 @@ export interface BillingConfig {
   psp_provider: string;
   gateway_name?: string;
   psp_configured: boolean;
+  gateways?: Record<PaymentGatewayId, GatewaySpec>;
   razorpay_key_id?: string;
   razorpay_mode?: 'test' | 'live' | 'unconfigured';
+  stripe_publishable_key?: string;
+  stripe_mode?: 'test' | 'live' | 'unconfigured';
   razorpay_subscriptions_configured?: boolean;
   webhook_secret_configured: boolean;
   pci_scope: string;
@@ -408,6 +428,14 @@ export interface RazorpayCheckoutPayload {
   notes: Record<string, string>;
 }
 
+export interface StripeCheckoutPayload {
+  session_id: string;
+  checkout_url?: string;
+  publishable_key?: string;
+  amount: number;
+  currency: CurrencyCode;
+}
+
 export interface CheckoutResponse {
   status: 'succeeded' | 'requires_action' | 'declined' | 'pending' | 'psp_unconfigured' | 'redirect_demo';
   redirect_to_demo?: boolean;
@@ -423,6 +451,7 @@ export interface CheckoutResponse {
   message?: string;
   quote?: CheckoutQuote;
   razorpay?: RazorpayCheckoutPayload;
+  stripe?: StripeCheckoutPayload;
   transaction?: BillingTransaction;
   payment_method?: SavedPaymentMethod;
   plan_status?: PlanStatus;
@@ -567,7 +596,7 @@ export function tokenizeDemoCardInBrowser(params: {
 
 export function fmtMoney(cents: number, currency = 'USD'): string {
   const code = (currency || 'USD').toUpperCase();
-  const sym = code === 'INR' ? '₹' : '$';
+  const sym = code === 'INR' ? '₹' : code === 'GBP' ? '£' : '$';
   if (!cents) return `${sym}0`;
   const major = cents / 100;
   if (code === 'INR') {
@@ -612,6 +641,7 @@ export async function submitBillingCheckout(body: {
   plan_id: string;
   billing_cycle: BillingCycle;
   billing_mode: BillingMode;
+  provider?: PaymentGatewayId;
   payment_method?: PaymentMethodId;
   currency?: CurrencyCode;
   card_token?: string;
@@ -629,6 +659,7 @@ export async function submitBillingCheckout(body: {
   customer_email?: string;
   customer_phone?: string;
   auto_renew?: boolean;
+  return_origin?: string;
 }): Promise<CheckoutResponse> {
   const res = await fetch('/api/billing/checkout', {
     method: 'POST',
@@ -674,6 +705,22 @@ export async function verifyRazorpayPayment(body: {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(extractBillingError(data, `Razorpay payment verification failed (${res.status})`));
+  }
+  return data as CheckoutResponse;
+}
+
+export async function verifyStripeSession(body: {
+  tx_id?: string;
+  session_id: string;
+}): Promise<CheckoutResponse> {
+  const res = await fetch('/api/billing/stripe/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(extractBillingError(data, `Stripe payment verification failed (${res.status})`));
   }
   return data as CheckoutResponse;
 }

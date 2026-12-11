@@ -30,7 +30,7 @@ import { ModelSettingsModal } from './components/settings/ModelSettingsModal';
 import { PlanPicker } from './components/plans/PlanPicker';
 import { PlanReportPanel } from './components/plans/PlanReportPanel';
 import { getUser, signOut } from './services/auth';
-import { getPlan } from './services/plans';
+import { cancelBillingCheckout, getPlan, verifyStripeSession } from './services/plans';
 
 // Store code still asks for a "tab" (e.g. after a build: 'sandbox'); in the workspace that means "reveal this window".
 const TAB_TO_WINDOW: Record<StudioTab, WindowId> = { command: 'command', visualizer: 'blueprint', sandbox: 'sandbox', inspector: 'inspector' };
@@ -172,6 +172,29 @@ export const App: React.FC = () => {
       setShowPlanModal(true);
     };
     window.addEventListener('tectonic:plan-expired', onPlanExpired);
+
+    // Handle Stripe Hosted Checkout return (?billing_stripe_status=success&session_id=...)
+    const params = new URLSearchParams(window.location.search);
+    const stripeStatus = params.get('billing_stripe_status');
+    const stripeSessionId = params.get('session_id') || '';
+    const stripeTxId = params.get('tx_id') || '';
+    if (stripeStatus) {
+      window.history.replaceState({}, '', window.location.pathname);
+      if (stripeStatus === 'success' && stripeSessionId) {
+        verifyStripeSession({ tx_id: stripeTxId || undefined, session_id: stripeSessionId })
+          .then(() => {
+            window.dispatchEvent(new CustomEvent('tectonic:billing-updated'));
+            return getPlan();
+          })
+          .then((s) => {
+            if (s) setPlanName(s.plan.name);
+            loadStudioSettings();
+          })
+          .catch(() => {});
+      } else if (stripeStatus === 'cancelled' && stripeTxId) {
+        cancelBillingCheckout(stripeTxId, 'User cancelled Stripe Hosted Checkout.');
+      }
+    }
 
     // Current plan (for the nav badge, expiration check, and modal).
     getPlan()

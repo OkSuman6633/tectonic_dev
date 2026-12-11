@@ -125,16 +125,17 @@ sequenceDiagram
 This section summarizes what is live in Tectonic today so you can walk your Lead through every feature step-by-step:
 
 ### Implemented Payment Features
-1. **Onboarding Plan Gate (`Starter` 7-Day Trial with ₹1 / $1 Tokenization Refund):**
+1. **Onboarding Plan Gate (`Starter` 7-Day Trial with ₹1 / $1 / £1 Tokenization Refund):**
    - New users see the Plan Picker immediately after registering or logging in (`requires_onboarding_checkout`).
-   - Picking **Starter** grants 7 days free (`₹0` / `$0` plan fee) and runs a **₹1 (INR) or $1 (USD) card/UPI verification charge** that is immediately marked **Auto-Refunded** once verified.
-2. **Payment Gateway = Razorpay + Currency Selector (`USD` / `INR`):**
-   - Users can toggle **`$ USD`** or **`₹ INR`** on all plans (`Starter`, `Pro`, `Business`).
-   - Supports **Razorpay Live Checkout** (Cards, UPI, Netbanking, Wallets, EMI, Pay Later via `/api/billing/razorpay/verify` and `/api/billing/webhook`).
-   - **Live → Demo Redirect:** If `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` are not yet added to `.env`, submitting in Razorpay Live mode automatically redirects the final payment check step to the **Demo Simulator** (`redirect_demo`) while still running real server calculations (discount, tax, proration, invoice, DB persistence).
+   - Picking **Starter** grants 7 days free (`₹0` / `$0` / `£0` plan fee) and runs a **₹1 (INR), $1 (USD), or £1 (GBP) card/UPI verification charge** that is immediately marked **Auto-Refunded** once verified.
+2. **Dual Payment Gateways (`Razorpay` + `Stripe` for UK) & Currencies (`USD` / `GBP` / `INR`):**
+   - Users can choose **Stripe (UK & Global — `£ GBP`, `$ USD`, `₹ INR`)** or **Razorpay (India & USD — `₹ INR`, `$ USD` + UPI, Netbanking, Wallets, EMI, Pay Later)** directly inside the Checkout modal, plus toggle `$ USD`, `£ GBP`, or `₹ INR` across plans.
+   - **Stripe Checkout (`POST /api/billing/checkout` + `POST /api/billing/stripe/verify` + `Stripe-Signature` webhook):** Creates a Stripe Hosted Checkout Session, verifies payment status and amounts server-side on return (`/?billing_stripe_status=success&session_id=...`), and processes asynchronous Stripe webhooks idempotently.
+   - **Razorpay Standard Checkout (`POST /api/billing/razorpay/verify` + `X-Razorpay-Signature` webhook):** Supports Cards, UPI, Netbanking, Wallets, EMI & Pay Later.
+   - **Live → Demo Redirect:** If `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` (for Razorpay) or `STRIPE_SECRET_KEY` (for Stripe) are not yet added to `.env`, submitting in Live mode automatically redirects only the payment authorization step to the **Demo Simulator** (`redirect_demo`) while still running real server calculations (discount, tax, proration, invoice, DB persistence).
 3. **Real Pricing Math (Discount, Tax, Proration & Auto-Renewal):**
    - **20% Annual Discount:** Monthly vs. Annual toggle applies annual savings automatically.
-   - **Tax Calculation (`GET /api/billing/preview`):** Adds **18% GST** for `INR` and **10% Sales Tax** for `USD` (configurable via `TECTONIC_INR_TAX_RATE` / `TECTONIC_USD_TAX_RATE`; 0% tax on Starter's ₹1/$1 refundable verification).
+   - **Tax Calculation (`GET /api/billing/preview`):** Adds **20% UK VAT** for `GBP`, **18% GST** for `INR`, and **10% Sales Tax** for `USD` (configurable via `TECTONIC_GBP_TAX_RATE`, `TECTONIC_INR_TAX_RATE`, `TECTONIC_USD_TAX_RATE`; 0% tax on Starter's ₹1/$1/£1 refundable verification).
    - **Upgrade & Downgrade Proration:** Switching between `Pro` and `Business` calculates unused remaining days from your current plan and credits them toward the new plan.
    - **Auto-Renewal & Date Calculation:** Displays exact **Trial End Date** (`+7 days`) or **Next Renewal Date** (`+30d` monthly / `+365d` annual) with a live **Auto-Renew ON/OFF** toggle (`POST /api/billing/auto-renew`).
 4. **Full Professional Tax Invoice (`InvoiceModal.tsx`):**
@@ -142,15 +143,29 @@ This section summarizes what is live in Tectonic today so you can walk your Lead
 5. **Enterprise Contact Sales Form (`enterprise_inquiries` table):**
    - Clicking **Contact sales** on Enterprise opens a form (Name, Work Email, Company, Team Size, Phone, Notes), saves directly into SQLite `enterprise_inquiries` via `POST /api/billing/enterprise-inquiry`, and confirms: *"Someone from our team will reach out to you within 48 hours."*
 
-### How to Enable Real Free Razorpay Test Payments Later
-1. Create a free Razorpay account and switch to **Test Mode** in the Razorpay Dashboard (no real money charged).
-2. Under **Account & Settings → API Keys**, generate a **Test Key** (`rzp_test_...` + Key Secret).
-3. Under **Account & Settings → Webhooks**, create a webhook pointing to `<your-url>/api/billing/webhook` and copy the **Webhook Secret**.
-4. Add to `.env`:
+### How to Enable Real Free Razorpay & Stripe Test Payments Later
+
+**Option A — Razorpay Test Mode (India / INR & USD, Free):**
+1. Create a free Razorpay account (`dashboard.razorpay.com`) and switch to **Test Mode**.
+2. Go to **Account & Settings → API Keys** → generate Test Key (`rzp_test_...` + Key Secret).
+3. Go to **Account & Settings → Webhooks** → point to `<your-url>/api/billing/webhook` → copy the Webhook Secret.
    ```env
    TECTONIC_BILLING_MODE=live
    RAZORPAY_KEY_ID=rzp_test_your_key_id
    RAZORPAY_KEY_SECRET=your_test_key_secret
    RAZORPAY_WEBHOOK_SECRET=your_webhook_secret
+   ```
+
+**Option B — Stripe Test / Sandbox Mode (UK GBP, US & Global, Free):**
+1. Create a free Stripe account (`dashboard.stripe.com`) and turn ON **Test mode** (or Sandbox — no real money or business activation needed for Test keys).
+2. Go to **Developers → API keys** → copy:
+   - **Publishable key** (`pk_test_...`)
+   - **Secret key** (`sk_test_...`)
+3. *(Optional for webhooks)* Go to **Developers → Webhooks → Add endpoint** pointing to `<your-url>/api/billing/webhook` (events: `checkout.session.completed`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`) → copy the **Signing secret** (`whsec_...`).
+   ```env
+   TECTONIC_BILLING_MODE=live
+   STRIPE_PUBLISHABLE_KEY=pk_test_your_publishable_key
+   STRIPE_SECRET_KEY=sk_test_your_secret_key
+   STRIPE_WEBHOOK_SECRET=whsec_your_signing_secret
    ```
 
