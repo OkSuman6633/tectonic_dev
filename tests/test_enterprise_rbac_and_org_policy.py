@@ -320,3 +320,84 @@ def test_otp_signup_preserves_org_name(tmp_path, monkeypatch):
     assert created["rbac_role"] == "org_admin"
     assert created["admin"] is True
     db.close_connections()
+
+
+
+def test_session_authenticated_api_keys_and_enterprise_admin_inventory(enterprise_app: TestClient):
+    from agent_builder import auth
+
+    # Setup two orgs (Acme and Globex), employees, and a platform super_admin
+    acme_admin = enterprise_app.post(
+        "/auth/register/enterprise",
+        json={"username": "admin_acme", "email": "admin@acme.test", "password": "password-1234", "org_name": "Acme Corp"},
+    ).json()
+    globex_admin = enterprise_app.post(
+        "/auth/register/enterprise",
+        json={"username": "admin_globex", "email": "admin@globex.test", "password": "password-1234", "org_name": "Globex Inc"},
+    ).json()
+
+    acme_admin_hdr = {"Authorization": f"Bearer {acme_admin['token']}"}
+    globex_admin_hdr = {"Authorization": f"Bearer {globex_admin['token']}"}
+
+    enterprise_app.post(
+        "/studio/org/members",
+        headers=acme_admin_hdr,
+        json={"username": "dev_acme", "email": "dev@acme.test", "password": "password-1234", "role": "employee"},
+    )
+    emp_login = enterprise_app.post("/auth/login", json={"username": "dev_acme", "password": "password-1234"}).json()
+    emp_hdr = {"Authorization": f"Bearer {emp_login['token']}"}
+
+    # 1. Signed-in user generates key with ONLY a name (no username, password, scopes, RPM, or expiration required)
+    r_emp_key = enterprise_app.post("/api/keys", headers=emp_hdr, json={"name": "Portal SDK"})
+    assert r_emp_key.status_code == 200, r_emp_key.text
+    emp_key_data = r_emp_key.json()
+    assert emp_key_data["key"].startswith("tec_live_")
+    assert emp_key_data["api_key"]["scopes"] == ["*"]
+    assert emp_key_data["api_key"]["rate_limit_rpm"] is None
+    assert emp_key_data["api_key"]["expires_at"] is None
+    assert emp_key_data["api_key"]["created_by_username"] == "dev_acme"
+
+    # Also test passwordless rotation for signed-in user
+    r_rot = enterprise_app.post(
+        f"/api/keys/{emp_key_data['api_key']['id']}/rotate",
+        headers=emp_hdr,
+        json={"grace_seconds": 0},
+    )
+    assert r_rot.status_code == 200, r_rot.text
+    rotated_id = r_rot.json()["api_key"]["id"]
+
+    # Create one key by Acme Admin and one by Globex Admin
+    assert enterprise_app.post("/api/keys", headers=acme_admin_hdr, json={"name": "Acme CI"}).status_code == 200
+    assert enterprise_app.post("/api/keys", headers=globex_admin_hdr, json={"name": "Globex CI"}).status_code == 200
+
+    # 2. Employee CANNOT view enterprise inventory or enterprise usage
+    assert enterprise_app.get("/api/keys/enterprise", headers=emp_hdr).status_code == 403
+    assert enterprise_app.get("/api/usage?scope=enterprise", headers=emp_hdr).status_code == 403
+    emp_list = enterprise_app.get("/api/keys", headers=emp_hdr).json()
+    assert emp_list["is_admin"] is False
+    assert emp_list["enterprise_keys"] == []
+
+    # 3. Acme Org Admin sees ALL Acme keys (including dev_acme's created & rotated keys + Acme CI), never Globex's
+    ent_acme = enterprise_app.get("/api/keys/enterprise", headers=acme_admin_hdr)
+    assert ent_acme.status_code == 200
+    acme_keys = ent_acme.json()["keys"]
+    names_seen = {k["name"] for k in acme_keys}
+    creators_seen = {k["created_by_username"] for k in acme_keys}
+    assert "Portal SDK" in names_seen and "Acme CI" in names_seen
+    assert "Globex CI" not in names_seen
+    assert {"dev_acme", "admin_acme"}.issubset(creators_seen)
+
+    # Globex Admin CANNOT revoke Acme's employee key; Acme Admin CAN revoke it cleanly
+    assert enterprise_app.delete(f"/api/keys/{rotated_id}", headers=globex_admin_hdr).status_code == 403
+    rev = enterprise_app.delete(f"/api/keys/{rotated_id}", headers=acme_admin_hdr)
+    assert rev.status_code == 200
+    assert rev.json()["api_key"]["status"] == "revoked"
+    assert rev.json()["api_key"]["revoked_by"] == "admin_acme"
+
+    # 4. Super Admin sees ALL enterprise keys across Acme and Globex
+    sa = auth.register("platform_root", "password-1234", role="super_admin")
+    sa_hdr = {"Authorization": f"Bearer {auth.issue_token(sa)}"}
+    ent_all = enterprise_app.get("/api/keys/enterprise", headers=sa_hdr)
+    assert ent_all.status_code == 200
+    all_names = {k["name"] for k in ent_all.json()["keys"]}
+    assert {"Portal SDK", "Acme CI", "Globex CI"}.issubset(all_names)

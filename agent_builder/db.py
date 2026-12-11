@@ -93,6 +93,32 @@ def _ensure_user_rbac_columns(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE users SET status = 'active' WHERE status IS NULL OR status = '';")
 
 
+def _ensure_api_key_columns(conn: sqlite3.Connection) -> None:
+    """Idempotent schema migration adding org & creator attribution columns on api_keys."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(api_keys)").fetchall()}
+    if "org_id" not in existing:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default';")
+    if "created_by_user_id" not in existing:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN created_by_user_id TEXT;")
+    if "created_by_username" not in existing:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN created_by_username TEXT;")
+    if "revoked_by" not in existing:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN revoked_by TEXT;")
+    conn.execute(
+        """
+        UPDATE api_keys
+        SET org_id = COALESCE((SELECT org_id FROM users WHERE users.id = api_keys.user_id), org_id, 'default'),
+            created_by_user_id = COALESCE(created_by_user_id, user_id),
+            created_by_username = COALESCE(
+                created_by_username,
+                (SELECT username FROM users WHERE users.id = api_keys.user_id),
+                user_id
+            )
+        WHERE created_by_username IS NULL OR created_by_user_id IS NULL;
+        """
+    )
+
+
 def _ensure_billing_columns(conn: sqlite3.Connection) -> None:
     """Idempotent schema migration for existing SQLite DBs."""
     migrations = {
@@ -303,12 +329,18 @@ def init_db() -> None:
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
                     revoked_at REAL,
+                    org_id TEXT NOT NULL DEFAULT 'default',
+                    created_by_user_id TEXT,
+                    created_by_username TEXT,
+                    revoked_by TEXT,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 );
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_created ON api_keys(user_id, created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);")
+            _ensure_api_key_columns(conn)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_org_created ON api_keys(org_id, created_at DESC);")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS api_usage_logs (
@@ -1733,12 +1765,19 @@ class ApiKeyRepository:
         allowed_agents: list[str] | None = None,
         rate_limit_rpm: int | None = None,
         expires_at: float | None = None,
+        org_id: str | None = None,
+        created_by_user_id: str | None = None,
+        created_by_username: str | None = None,
     ) -> dict[str, Any]:
         init_db()
         conn = get_connection()
         now = time.time()
         scopes_json = json.dumps(list(scopes or ["*"]))
         allowed_json = json.dumps(list(allowed_agents or ["*"]))
+        owner = UserRepository.get_by_id(user_id) if user_id and user_id != "local" else None
+        resolved_org = (org_id or (owner or {}).get("org_id") or "default").strip() or "default"
+        resolved_creator_id = created_by_user_id or user_id
+        resolved_creator_name = created_by_username or (owner or {}).get("username") or user_id
         with _db_lock:
             with conn:
                 conn.execute(
@@ -1746,21 +1785,23 @@ class ApiKeyRepository:
                     INSERT INTO api_keys (
                         id, user_id, name, key_prefix, key_hash,
                         scopes_json, allowed_agents_json, rate_limit_rpm,
-                        status, expires_at, created_at, updated_at
+                        status, expires_at, created_at, updated_at,
+                        org_id, created_by_user_id, created_by_username
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         key_id, user_id, name, key_prefix, key_hash,
                         scopes_json, allowed_json, rate_limit_rpm,
                         expires_at, now, now,
+                        resolved_org, resolved_creator_id, resolved_creator_name,
                     ),
                 )
         row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
         if row is None:
             raise RuntimeError(f"Failed to create API key {key_id}")
         _cloud_sync(immediate=True)
-        return ApiKeyRepository._row_to_dict(row)
+        return ApiKeyRepository.get_by_id(key_id) or ApiKeyRepository._row_to_dict(row)
 
     @staticmethod
     def get_by_hash(key_hash: str) -> dict[str, Any] | None:
@@ -1771,22 +1812,87 @@ class ApiKeyRepository:
         return ApiKeyRepository._row_to_dict(row) if row else None
 
     @staticmethod
+    def _joined_select() -> str:
+        return """
+            SELECT
+                k.*,
+                COALESCE(u.username, k.created_by_username, k.user_id) AS owner_username,
+                COALESCE(u.email, '') AS owner_email,
+                COALESCE(u.role, 'user') AS owner_role,
+                COALESCE(u.org_id, k.org_id, 'default') AS resolved_org_id,
+                COALESCE(o.name, COALESCE(u.org_id, k.org_id, 'default')) AS org_name
+            FROM api_keys k
+            LEFT JOIN users u ON k.user_id = u.id
+            LEFT JOIN organizations o ON COALESCE(u.org_id, k.org_id, 'default') = o.id
+        """
+
+    @staticmethod
+    def get_by_id(key_id: str) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        cur = conn.execute(ApiKeyRepository._joined_select() + " WHERE k.id = ?", (key_id,))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        d = ApiKeyRepository._row_to_dict(row)
+        d["org_id"] = d.pop("resolved_org_id", d.get("org_id") or "default")
+        return d
+
+    @staticmethod
     def get(user_id: str, key_id: str) -> dict[str, Any] | None:
         init_db()
         conn = get_connection()
-        cur = conn.execute("SELECT * FROM api_keys WHERE id = ? AND user_id = ?", (key_id, user_id))
+        cur = conn.execute(ApiKeyRepository._joined_select() + " WHERE k.id = ? AND k.user_id = ?", (key_id, user_id))
         row = cur.fetchone()
-        return ApiKeyRepository._row_to_dict(row) if row else None
+        if row is None:
+            return None
+        d = ApiKeyRepository._row_to_dict(row)
+        d["org_id"] = d.pop("resolved_org_id", d.get("org_id") or "default")
+        return d
 
     @staticmethod
     def list_by_user(user_id: str) -> list[dict[str, Any]]:
         init_db()
         conn = get_connection()
         cur = conn.execute(
-            "SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC",
+            ApiKeyRepository._joined_select() + " WHERE k.user_id = ? ORDER BY k.created_at DESC",
             (user_id,),
         )
-        return [ApiKeyRepository._row_to_dict(r) for r in cur.fetchall()]
+        out = []
+        for r in cur.fetchall():
+            d = ApiKeyRepository._row_to_dict(r)
+            d["org_id"] = d.pop("resolved_org_id", d.get("org_id") or "default")
+            out.append(d)
+        return out
+
+    @staticmethod
+    def list_by_org(org_id: str) -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        resolved_org = (org_id or "default").strip() or "default"
+        cur = conn.execute(
+            ApiKeyRepository._joined_select()
+            + " WHERE COALESCE(u.org_id, k.org_id, 'default') = ? ORDER BY k.created_at DESC",
+            (resolved_org,),
+        )
+        out = []
+        for r in cur.fetchall():
+            d = ApiKeyRepository._row_to_dict(r)
+            d["org_id"] = d.pop("resolved_org_id", d.get("org_id") or "default")
+            out.append(d)
+        return out
+
+    @staticmethod
+    def list_all_with_owners() -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        cur = conn.execute(ApiKeyRepository._joined_select() + " ORDER BY k.created_at DESC")
+        out = []
+        for r in cur.fetchall():
+            d = ApiKeyRepository._row_to_dict(r)
+            d["org_id"] = d.pop("resolved_org_id", d.get("org_id") or "default")
+            out.append(d)
+        return out
 
     @staticmethod
     def update(
@@ -1828,39 +1934,49 @@ class ApiKeyRepository:
         return ApiKeyRepository._row_to_dict(row) if row else None
 
     @staticmethod
-    def revoke(user_id: str, key_id: str, *, grace_until: float | None = None) -> dict[str, Any] | None:
+    def revoke(
+        user_id: str | None,
+        key_id: str,
+        *,
+        grace_until: float | None = None,
+        revoked_by: str | None = None,
+    ) -> dict[str, Any] | None:
         init_db()
         conn = get_connection()
         now = time.time()
+        where_owner = "AND user_id = ?" if user_id is not None else ""
+        owner_args = (user_id,) if user_id is not None else ()
         with _db_lock:
             with conn:
                 if grace_until is not None and grace_until > now:
                     cur = conn.execute(
-                        """
+                        f"""
                         UPDATE api_keys
                         SET expires_at = CASE
                                 WHEN expires_at IS NULL OR expires_at > ? THEN ?
                                 ELSE expires_at
                             END,
                             updated_at = ?
-                        WHERE id = ? AND user_id = ? AND status = 'active'
+                        WHERE id = ? {where_owner} AND status = 'active'
                         """,
-                        (grace_until, grace_until, now, key_id, user_id),
+                        (grace_until, grace_until, now, key_id, *owner_args),
                     )
                 else:
                     cur = conn.execute(
-                        """
+                        f"""
                         UPDATE api_keys
-                        SET status = 'revoked', revoked_at = COALESCE(revoked_at, ?), updated_at = ?
-                        WHERE id = ? AND user_id = ?
+                        SET status = 'revoked',
+                            revoked_at = COALESCE(revoked_at, ?),
+                            revoked_by = COALESCE(revoked_by, ?),
+                            updated_at = ?
+                        WHERE id = ? {where_owner}
                         """,
-                        (now, now, key_id, user_id),
+                        (now, revoked_by, now, key_id, *owner_args),
                     )
             if cur.rowcount == 0:
                 return None
-        row = conn.execute("SELECT * FROM api_keys WHERE id = ? AND user_id = ?", (key_id, user_id)).fetchone()
         _cloud_sync(immediate=True)
-        return ApiKeyRepository._row_to_dict(row) if row else None
+        return ApiKeyRepository.get_by_id(key_id)
 
     @staticmethod
     def touch_usage(key_id: str, *, ip: str | None = None, tokens: int = 0) -> None:
@@ -1994,6 +2110,88 @@ class ApiUsageRepository:
         ).fetchall()
 
         return {
+            "total_requests": int(key_totals["total_requests"] or 0) if key_totals else 0,
+            "logged_requests": int(agg["logged_requests"] or 0) if agg else 0,
+            "error_requests": int(agg["error_requests"] or 0) if agg else 0,
+            "avg_latency_ms": round(float(agg["avg_latency_ms"] or 0.0), 1) if agg else 0.0,
+            "total_tokens": int(key_totals["key_total_tokens"] or 0) if key_totals else 0,
+            "top_endpoints": [
+                {"path": r["path"], "count": int(r["count"]), "avg_latency_ms": round(float(r["avg_latency_ms"] or 0.0), 1)}
+                for r in endpoints
+            ],
+            "recent": [dict(r) for r in recent],
+        }
+
+    @staticmethod
+    def summary_for_org(org_id: str | None = None, *, limit: int = 50) -> dict[str, Any]:
+        init_db()
+        conn = get_connection()
+        resolved_org = org_id.strip() if org_id and org_id.strip() else None
+        org_filter = "WHERE COALESCE(u.org_id, k.org_id, 'default') = ?" if resolved_org else ""
+        params: list[Any] = [resolved_org] if resolved_org else []
+
+        agg = conn.execute(
+            f"""
+            SELECT
+                COUNT(l.id) AS logged_requests,
+                SUM(CASE WHEN l.status_code >= 400 THEN 1 ELSE 0 END) AS error_requests,
+                AVG(l.latency_ms) AS avg_latency_ms,
+                COALESCE(SUM(l.tokens_used), 0) AS total_tokens
+            FROM api_usage_logs l
+            LEFT JOIN api_keys k ON l.key_id = k.id
+            LEFT JOIN users u ON l.user_id = u.id
+            {org_filter}
+            """,
+            params,
+        ).fetchone()
+
+        key_totals = conn.execute(
+            f"""
+            SELECT
+                COALESCE(SUM(k.total_requests), 0) AS total_requests,
+                COALESCE(SUM(k.total_tokens), 0) AS key_total_tokens
+            FROM api_keys k
+            LEFT JOIN users u ON k.user_id = u.id
+            {org_filter}
+            """,
+            params,
+        ).fetchone()
+
+        endpoints = conn.execute(
+            f"""
+            SELECT l.path, COUNT(*) AS count, AVG(l.latency_ms) AS avg_latency_ms
+            FROM api_usage_logs l
+            LEFT JOIN api_keys k ON l.key_id = k.id
+            LEFT JOIN users u ON l.user_id = u.id
+            {org_filter}
+            GROUP BY l.path
+            ORDER BY count DESC
+            LIMIT 10
+            """,
+            params,
+        ).fetchall()
+
+        recent = conn.execute(
+            f"""
+            SELECT
+                l.id, l.key_id, l.method, l.path, l.agent_id,
+                l.status_code, l.latency_ms, l.tokens_used, l.ip, l.created_at,
+                COALESCE(u.username, k.created_by_username, l.user_id) AS owner_username,
+                COALESCE(k.name, '') AS key_name,
+                COALESCE(k.key_prefix, '') AS key_prefix,
+                COALESCE(u.org_id, k.org_id, 'default') AS org_id
+            FROM api_usage_logs l
+            LEFT JOIN api_keys k ON l.key_id = k.id
+            LEFT JOIN users u ON l.user_id = u.id
+            {org_filter}
+            ORDER BY l.created_at DESC, l.id DESC
+            LIMIT ?
+            """,
+            [*params, max(1, min(200, int(limit)))],
+        ).fetchall()
+
+        return {
+            "org_id": resolved_org or "all",
             "total_requests": int(key_totals["total_requests"] or 0) if key_totals else 0,
             "logged_requests": int(agg["logged_requests"] or 0) if agg else 0,
             "error_requests": int(agg["error_requests"] or 0) if agg else 0,

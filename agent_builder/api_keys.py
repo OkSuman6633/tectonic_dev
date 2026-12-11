@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Iterator
 
-from . import auth, entitlements
+from . import auth, entitlements, rbac
 from .db import ApiKeyRepository, ApiUsageRepository, UserRepository
 
 KEY_PREFIX = "tec_live_"
@@ -170,6 +170,14 @@ def _public_key(record: dict[str, Any]) -> dict[str, Any]:
         "created_at": record.get("created_at"),
         "updated_at": record.get("updated_at"),
         "revoked_at": record.get("revoked_at"),
+        "revoked_by": record.get("revoked_by"),
+        "org_id": record.get("org_id") or "default",
+        "org_name": record.get("org_name") or (record.get("org_id") or "default"),
+        "owner_username": record.get("owner_username") or record.get("created_by_username") or record["user_id"],
+        "owner_email": record.get("owner_email") or "",
+        "owner_role": record.get("owner_role") or "user",
+        "created_by_user_id": record.get("created_by_user_id") or record["user_id"],
+        "created_by_username": record.get("created_by_username") or record.get("owner_username") or record["user_id"],
     }
 
 
@@ -182,19 +190,34 @@ def _register_secret(raw_key: str) -> None:
         pass
 
 
+def _resolve_session_user(user_id: str) -> dict[str, Any]:
+    if user_id == "local":
+        return {"id": "local", "username": "local", "email": "local@tectonic.local", "org_id": "default", "role": "admin"}
+    rec = UserRepository.get_by_id(user_id)
+    if rec is None:
+        raise ApiKeyAuthError("Signed-in account not found.")
+    if not rbac.is_active_user(rec):
+        raise ApiKeyAuthError("Your account has been disabled by an administrator.")
+    return rec
+
+
 def create_key(
     *,
-    identifier: str,
-    password: str,
+    identifier: str = "",
+    password: str = "",
     name: str,
     scopes: list[str] | None = None,
     allowed_agents: list[str] | None = None,
     rate_limit_rpm: int | None = None,
     expires_in_days: int | None = None,
     expected_user_id: str | None = None,
+    allow_session_bypass: bool = False,
 ) -> dict[str, Any]:
-    """Verify user credentials and mint a new ``tec_live_`` API key."""
-    user = _verify_credentials(identifier, password, expected_user_id=expected_user_id)
+    """Mint a new ``tec_live_`` API key (direct for signed-in session, or password-verified headlessly)."""
+    if allow_session_bypass and expected_user_id and not (password or "").strip():
+        user = _resolve_session_user(expected_user_id)
+    else:
+        user = _verify_credentials(identifier, password, expected_user_id=expected_user_id)
     clean_name = " ".join((name or "").strip().split())[:80]
     if not clean_name:
         raise ApiKeyError("Key name is required.")
@@ -227,6 +250,9 @@ def create_key(
         allowed_agents=clean_agents,
         rate_limit_rpm=clean_rpm,
         expires_at=expires_at,
+        org_id=str(user.get("org_id") or "default"),
+        created_by_user_id=user["id"],
+        created_by_username=str(user.get("username") or user["id"]),
     )
     _register_secret(raw_key)
     return {"key": raw_key, "api_key": _public_key(record), "user": user}
@@ -234,6 +260,16 @@ def create_key(
 
 def list_keys(user_id: str) -> list[dict[str, Any]]:
     return [_public_key(r) for r in ApiKeyRepository.list_by_user(user_id)]
+
+
+def list_enterprise_keys(actor: dict[str, Any] | None, *, org_id: str | None = None) -> list[dict[str, Any]]:
+    """Admin-only: list all API keys across caller's org (or all orgs for super_admin)."""
+    resolved_org = rbac.authorize(actor, rbac.PERM_ORG_MEMBERS_READ, org_id)
+    if rbac.is_super_admin(actor) and not (org_id and org_id.strip()):
+        rows = ApiKeyRepository.list_all_with_owners()
+    else:
+        rows = ApiKeyRepository.list_by_org(resolved_org)
+    return [_public_key(r) for r in rows]
 
 
 def update_key(
@@ -293,13 +329,17 @@ def update_key(
 def rotate_key(
     *,
     key_id: str,
-    identifier: str,
-    password: str,
+    identifier: str = "",
+    password: str = "",
     grace_seconds: int = 0,
     expected_user_id: str | None = None,
+    allow_session_bypass: bool = False,
 ) -> dict[str, Any]:
-    """Password-verified key rotation with optional overlap grace period."""
-    user = _verify_credentials(identifier, password, expected_user_id=expected_user_id)
+    """Rotate an API key (direct for signed-in owner, or password-verified headlessly)."""
+    if allow_session_bypass and expected_user_id and not (password or "").strip():
+        user = _resolve_session_user(expected_user_id)
+    else:
+        user = _verify_credentials(identifier, password, expected_user_id=expected_user_id)
     existing = ApiKeyRepository.get(user["id"], key_id)
     if existing is None:
         raise ApiKeyError("API key not found.")
@@ -317,11 +357,19 @@ def rotate_key(
         allowed_agents=existing.get("allowed_agents") or ["*"],
         rate_limit_rpm=existing.get("rate_limit_rpm"),
         expires_at=existing.get("expires_at"),
+        org_id=str(user.get("org_id") or existing.get("org_id") or "default"),
+        created_by_user_id=user["id"],
+        created_by_username=str(user.get("username") or user["id"]),
     )
     _register_secret(raw_key)
 
     grace_until = (time.time() + grace) if grace > 0 else None
-    retired = ApiKeyRepository.revoke(user["id"], key_id, grace_until=grace_until)
+    retired = ApiKeyRepository.revoke(
+        user["id"],
+        key_id,
+        grace_until=grace_until,
+        revoked_by=str(user.get("username") or user["id"]),
+    )
     return {
         "key": raw_key,
         "api_key": _public_key(new_record),
@@ -330,8 +378,19 @@ def rotate_key(
     }
 
 
-def revoke_key(user_id: str, key_id: str) -> dict[str, Any] | None:
-    revoked = ApiKeyRepository.revoke(user_id, key_id)
+def revoke_key(user_id: str, key_id: str, *, revoked_by: str | None = None) -> dict[str, Any] | None:
+    revoked = ApiKeyRepository.revoke(user_id, key_id, revoked_by=revoked_by)
+    return _public_key(revoked) if revoked else None
+
+
+def revoke_key_as_admin(actor: dict[str, Any] | None, key_id: str) -> dict[str, Any] | None:
+    """Admin-only: revoke any key belonging to a member inside caller's authorized organization."""
+    existing = ApiKeyRepository.get_by_id(key_id)
+    if existing is None:
+        return None
+    rbac.authorize(actor, rbac.PERM_ORG_MEMBERS_WRITE, existing.get("org_id"))
+    actor_name = str((actor or {}).get("username") or (actor or {}).get("id") or "admin")
+    revoked = ApiKeyRepository.revoke(None, key_id, revoked_by=actor_name)
     return _public_key(revoked) if revoked else None
 
 

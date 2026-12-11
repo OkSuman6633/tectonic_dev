@@ -525,10 +525,22 @@ export interface ApiKeyRecord {
   created_at: number;
   updated_at: number;
   revoked_at: number | null;
+  revoked_by?: string | null;
+  org_id?: string;
+  org_name?: string;
+  owner_username?: string;
+  owner_email?: string;
+  owner_role?: string;
+  created_by_user_id?: string;
+  created_by_username?: string;
 }
 
 export interface ApiKeyListResponse {
   keys: ApiKeyRecord[];
+  enterprise_keys?: ApiKeyRecord[];
+  is_admin?: boolean;
+  rbac_role?: 'super_admin' | 'org_admin' | 'employee';
+  org_id?: string;
   scopes: string[];
   presets: Record<string, string[]>;
   plan_default_rpm: number;
@@ -552,6 +564,10 @@ export interface ApiUsageLogItem {
   tokens_used: number;
   ip: string | null;
   created_at: number;
+  owner_username?: string;
+  key_name?: string;
+  key_prefix?: string;
+  org_id?: string;
 }
 
 export interface ApiUsageSummary {

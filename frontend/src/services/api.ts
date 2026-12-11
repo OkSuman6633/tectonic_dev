@@ -1368,9 +1368,9 @@ class ApiService {
   }
 
   public async createApiKey(payload: {
-    username: string;
-    password: string;
     name: string;
+    username?: string;
+    password?: string;
     scopes?: string[];
     allowed_agents?: string[];
     rate_limit_rpm?: number | null;
@@ -1412,7 +1412,7 @@ class ApiService {
 
   public async rotateApiKey(
     keyId: string,
-    payload: { username: string; password: string; grace_seconds?: number }
+    payload: { username?: string; password?: string; grace_seconds?: number } = {}
   ): Promise<import('../types/agent').ApiKeyCreateResponse> {
     const res = await fetch(`/api/keys/${encodeURIComponent(keyId)}/rotate`, {
       method: 'POST',
@@ -1434,10 +1434,14 @@ class ApiService {
     }
   }
 
-  public async getApiUsage(keyId?: string, limit: number = 50): Promise<import('../types/agent').ApiUsageSummary> {
+  public async getApiUsage(
+    keyId?: string,
+    limit: number = 50,
+    scope: 'personal' | 'enterprise' = 'personal'
+  ): Promise<import('../types/agent').ApiUsageSummary> {
     const url = keyId
       ? `/api/keys/${encodeURIComponent(keyId)}/usage?limit=${limit}`
-      : `/api/usage?limit=${limit}`;
+      : `/api/usage?limit=${limit}&scope=${encodeURIComponent(scope)}`;
     const res = await fetch(url);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
