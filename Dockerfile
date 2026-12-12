@@ -47,7 +47,8 @@ COPY modules/ ./modules/
 # Fail the build (not production) if the platform modules cannot load: a syntax error or a missing
 # dependency here used to make every generated agent silently run without them.
 RUN python -m compileall -q agent_builder builtin_agents tectonic_runtime modules server.py && \
-    TECTONIC_OFFLINE=1 python -c "import tectonic_runtime.adk_tools as t, tectonic_runtime._paths as p; \
+    TECTONIC_OFFLINE=1 python -c "import tectonic_runtime.adk_tools as t, tectonic_runtime._paths as p, \
+agent_builder.mcp_connectors, agent_builder.email_otp, agent_builder.billing, agent_builder.cloud_storage, agent_builder.connectors_api; \
 missing = [m for m in p.MODULE_PACKAGES if not (p.MODULES_DIR / m / 'src').is_dir()]; \
 assert not missing, f'modules missing from image: {missing}'; \
 print('platform modules OK:', len(t.worker_tools(team='build_check')), 'worker tools')"

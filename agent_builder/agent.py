@@ -3,6 +3,7 @@
 from google.adk.agents import LlmAgent
 from google.adk.tools.agent_tool import AgentTool
 
+from .mcp_connectors import tectonic_mcp_toolset
 from .prompt import ROOT_PROMPT
 from .shared_libraries.constants import MODEL
 from .sub_agents.agent_card_manager.agent import agent_card_manager_agent
@@ -121,6 +122,7 @@ root_agent = LlmAgent(
         web_search,
         AdaptiveGoogleSearchTool(),
         *builder_tools(),
+        tectonic_mcp_toolset,
     ],
     **TRACE_CALLBACKS,
 )

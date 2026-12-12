@@ -189,9 +189,34 @@ class StudioModel(BaseLlm):
                 out.append(content.model_copy(update={"parts": kept}))
         return out
 
+    @staticmethod
+    def _apply_org_tone(llm_request: LlmRequest) -> LlmRequest:
+        """Append active organization's tone instruction once per request when enforced."""
+        try:
+            from .. import org_policy
+
+            policy = org_policy.resolve_runtime_policy()
+            tone_fragment = org_policy.build_tone_instruction(policy)
+            if not tone_fragment:
+                return llm_request
+            existing_si = str(getattr(getattr(llm_request, "config", None), "system_instruction", "") or "")
+            if org_policy.TONE_MARKER in existing_si:
+                return llm_request
+            copied = llm_request.model_copy(deep=False)
+            copied.config = (
+                copied.config.model_copy(deep=False)
+                if getattr(copied, "config", None) is not None
+                else types.GenerateContentConfig()
+            )
+            copied.append_instructions([tone_fragment])
+            return copied
+        except Exception:
+            return llm_request
+
     async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False) -> AsyncGenerator[LlmResponse, None]:
         delegate = self.current()[0]  # pinned for this call even if the user switches meanwhile
         to_claude = isinstance(delegate, AnthropicLlm)
+        llm_request = self._apply_org_tone(llm_request)
         llm_request.model = delegate.model
         llm_request.contents = self._portable_history(list(llm_request.contents or []), to_claude)
         async for response in delegate.generate_content_async(llm_request, stream):

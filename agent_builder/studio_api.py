@@ -15,15 +15,24 @@ import os
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 
-from . import auth, entitlements
+from . import auth, billing, entitlements, org_policy, rbac
+from .db import OrganizationRepository
 from .tools.file_manager import resolve_safe_path
 from .workspace import current_user, module_prefix, output_dir
 
 router = APIRouter()
 _AGENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,80}$")
-_LOCAL_USER = {"id": None, "username": "local", "admin": True}
+_LOCAL_USER = {
+    "id": None,
+    "username": "local",
+    "admin": True,
+    "role": "admin",
+    "rbac_role": "org_admin",
+    "org_id": "default",
+    "status": "active",
+}
 
 
 def auth_enabled() -> bool:
@@ -111,20 +120,83 @@ async def stop_run(body: dict = Body(default_factory=dict)):
 # --- accounts ------------------------------------------------------------------------------------
 @router.get("/auth/config")
 async def auth_config():
-    return {"auth": auth_enabled()}
+    return {
+        "auth": auth_enabled(),
+        "email_otp_required": auth.email_otp_required(),
+    }
+
+
+@router.post("/auth/register/request-otp")
+async def auth_register_request_otp(body: dict = Body(...)):
+    try:
+        return auth.request_signup_otp(
+            str(body.get("username", "")),
+            str(body.get("password", "")),
+            str(body.get("email") or ""),
+            org_name=body.get("org_name"),
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/auth/register/resend-otp")
+async def auth_register_resend_otp(body: dict = Body(...)):
+    try:
+        return auth.resend_signup_otp(str(body.get("email") or ""))
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/auth/register/verify-otp")
+async def auth_register_verify_otp(body: dict = Body(...)):
+    try:
+        user = auth.verify_signup_otp(
+            str(body.get("email") or ""),
+            str(body.get("otp") or ""),
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+    return {"token": auth.issue_token(user), "user": user}
 
 
 @router.post("/auth/register")
 async def auth_register(body: dict = Body(...)):
+    if auth.email_otp_required():
+        raise HTTPException(
+            400,
+            "Email OTP verification is required. Start signup via /auth/register/request-otp.",
+        )
     try:
         user = auth.register(
             str(body.get("username", "")),
             str(body.get("password", "")),
             email=body.get("email"),
+            org_name=body.get("org_name"),
         )
     except auth.AuthError as exc:
         raise HTTPException(400, str(exc))
     return {"token": auth.issue_token(user), "user": user}
+
+
+@router.post("/auth/register/enterprise")
+async def auth_register_enterprise(body: dict = Body(...)):
+    """Provision a new isolated Enterprise organization along with its founding org_admin."""
+    if auth.email_otp_required():
+        raise HTTPException(
+            400,
+            "Email OTP verification is required. Pass org_name to /auth/register/request-otp.",
+        )
+    try:
+        user = auth.register_enterprise(
+            str(body.get("username", "")),
+            str(body.get("password", "")),
+            org_name=str(body.get("org_name") or ""),
+            email=body.get("email"),
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(400, str(exc))
+    org = OrganizationRepository.get_by_id(user.get("org_id"))
+    return {"token": auth.issue_token(user), "user": user, "organization": org}
 
 
 @router.post("/auth/login")
@@ -183,6 +255,179 @@ async def choose_plan(body: dict = Body(...)):
 async def plan_report():
     """Account-wide plan-compliance report: live usage vs. limits, plus one report per project."""
     return entitlements.account_report(current_user())
+
+
+# --- subscription card checkout & billing history (demo simulator + PCI-SAQ-A live adapter) ----
+@router.get("/api/billing/config")
+async def billing_config():
+    """Authoritative billing pricing, Demo/Live mode config, and test card presets."""
+    return billing.get_billing_config()
+
+
+@router.get("/api/billing/history")
+async def billing_history():
+    """Saved masked payment methods (brand + last4 only) and recent subscription invoices."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    return billing.get_billing_history(uid)
+
+
+@router.get("/api/billing/preview")
+async def billing_preview(
+    plan_id: str,
+    billing_cycle: str = "monthly",
+    currency: str = "",
+    payment_method: str = "card",
+    auto_renew: bool = True,
+):
+    """Server-calculated pricing breakdown: annual 20% discount, upgrade/downgrade proration, tax & renewal date."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.calculate_checkout_quote(
+            user_id=uid,
+            plan_id=plan_id,
+            billing_cycle=billing_cycle,
+            currency=currency,
+            payment_method=payment_method,
+            auto_renew=auto_renew,
+        )
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/auto-renew")
+async def billing_auto_renew(body: dict = Body(...)):
+    """Toggle subscription auto-renewal flag cleanly."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    return billing.toggle_auto_renew(uid, bool(body.get("auto_renew", True)))
+
+
+@router.post("/api/billing/enterprise-inquiry")
+async def billing_enterprise_inquiry(body: dict = Body(...)):
+    """Submit Enterprise Contact Sales form and store details in SQLite."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.submit_enterprise_inquiry(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.get("/api/billing/enterprise-inquiry")
+async def billing_enterprise_inquiries():
+    """List Enterprise inquiries submitted by this account."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    from .db import BillingRepository
+
+    return {"inquiries": BillingRepository.list_enterprise_inquiries(user_id=uid)}
+
+
+@router.post("/api/billing/checkout")
+async def billing_checkout(body: dict = Body(...)):
+    """Execute Demo card checkout or create a Live PSP checkout session (rejects raw PAN/CVV)."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.process_checkout(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/confirm-3ds")
+async def billing_confirm_3ds(body: dict = Body(...)):
+    """Complete a simulated 3D-Secure / UPI Collect / Bank OTP authentication step."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.confirm_demo_3ds(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/razorpay/verify")
+async def billing_razorpay_verify(body: dict = Body(...)):
+    """Verify Razorpay Checkout HMAC signature + server-side payment status and activate subscription."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.verify_razorpay_payment(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/stripe/verify")
+async def billing_stripe_verify(body: dict = Body(...)):
+    """Retrieve Stripe Checkout Session server-side, confirm payment_status == paid, and unlock plan."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.verify_stripe_session(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/cancel")
+async def billing_cancel(body: dict = Body(...)):
+    """Mark a pending checkout transaction as cancelled when the user dismisses Razorpay Checkout."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.cancel_pending_checkout(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/fail")
+async def billing_fail(body: dict = Body(...)):
+    """Record a failed payment attempt returned by Razorpay Checkout."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.record_checkout_failure(uid, body)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.get("/api/billing/transaction/{tx_id}")
+async def billing_transaction_status(tx_id: str):
+    """Poll status of a pending checkout transaction (e.g. settled via async Razorpay webhook)."""
+    uid = current_user() or ("local" if not auth_enabled() else None)
+    if not uid:
+        raise HTTPException(401, "Signed-in user context required")
+    try:
+        return billing.get_transaction_status(uid, tx_id)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
+
+
+@router.post("/api/billing/webhook")
+async def billing_webhook(request: Request):
+    """HMAC-SHA256 verified, replay-safe Razorpay / PSP webhook handler."""
+    raw_body = await request.body()
+    sig = (
+        request.headers.get("x-razorpay-signature")
+        or request.headers.get("stripe-signature")
+        or request.headers.get("x-tectonic-signature")
+    )
+    event_id_header = request.headers.get("x-razorpay-event-id")
+    try:
+        return billing.handle_webhook(raw_body, sig, event_id_header=event_id_header)
+    except billing.BillingError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "detail": exc.message, **exc.extra}) from exc
 
 
 # --- image generation for the Studio's Image window (owner-scoped, plan-gated) -------------------
@@ -438,3 +683,243 @@ async def delete_conversation(conv_id: str):
     if not deleted:
         raise HTTPException(404, "Conversation not found")
     return {"deleted": True, "id": conv_id}
+
+
+# --- Admin-controlled allowed_models registry, dynamic routing logs & enterprise Org RBAC ------
+def _registry_org(user: dict, requested_org_id: str | None = None, *, permission: str = rbac.PERM_ORG_MODELS_READ) -> str:
+    try:
+        return rbac.authorize(user, permission, requested_org_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+
+@router.get("/studio/models/registry")
+async def get_model_registry(org_id: str | None = None):
+    """View the organization's allowed_models list, default_model, and RBAC edit permissions."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, org_id, permission=rbac.PERM_ORG_MODELS_READ)
+    reg = model_registry.get_registry(target_org)
+    return {
+        **reg,
+        "can_edit": rbac.has_permission(user, rbac.PERM_ORG_MODELS_WRITE),
+        "role": user.get("role") or ("admin" if user.get("admin") else "user"),
+        "rbac_role": rbac.normalize_role(user),
+    }
+
+
+@router.put("/studio/models/registry")
+async def replace_model_registry(body: dict = Body(...)):
+    """Admin-only: replace allowed_models and default_model for an organization."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, body.get("org_id"), permission=rbac.PERM_ORG_MODELS_WRITE)
+    try:
+        reg = model_registry.update_registry(
+            allowed_models=body.get("allowed_models"),
+            default_model=body.get("default_model"),
+            org_id=target_org,
+            admin=True,
+            actor=user,
+        )
+        return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
+    except model_registry.RegistryPermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except model_registry.RegistryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/studio/models/registry")
+async def upsert_model_registry_entry(body: dict = Body(...)):
+    """Admin-only: add or update a single model entry in allowed_models."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, body.get("org_id"), permission=rbac.PERM_ORG_MODELS_WRITE)
+    try:
+        entry = {
+            "model_id": body.get("model_id") or body.get("id"),
+            "provider": body.get("provider"),
+            "description": body.get("description"),
+        }
+        reg = model_registry.upsert_allowed_model(
+            entry,
+            set_default=bool(body.get("set_default", False)),
+            org_id=target_org,
+            admin=True,
+            actor=user,
+        )
+        return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
+    except model_registry.RegistryPermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except model_registry.RegistryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/studio/models/registry/{model_id:path}")
+async def delete_model_registry_entry(model_id: str, org_id: str | None = None):
+    """Admin-only: remove a model_id from allowed_models."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, org_id, permission=rbac.PERM_ORG_MODELS_WRITE)
+    try:
+        reg = model_registry.remove_allowed_model(model_id, org_id=target_org, admin=True, actor=user)
+        return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
+    except model_registry.RegistryPermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except model_registry.RegistryError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/studio/models/registry/reset")
+async def reset_model_registry(body: dict = Body(default_factory=dict)):
+    """Admin-only: reset organization's allowed_models store back to environment/default configuration."""
+    from . import model_registry
+
+    user = current_user_info()
+    target_org = _registry_org(user, body.get("org_id"), permission=rbac.PERM_ORG_MODELS_WRITE)
+    reg = model_registry.reset_registry(org_id=target_org, admin=True, actor=user)
+    return {**reg, "can_edit": True, "role": user.get("role") or "admin", "rbac_role": rbac.normalize_role(user)}
+
+
+@router.get("/studio/models/routing-logs")
+async def get_model_routing_logs(org_id: str | None = None, limit: int = 50):
+    """Inspect recent dynamic model selection decisions (model_id + reason) for the organization."""
+    from . import model_router
+
+    user = current_user_info()
+    target_org = _registry_org(user, org_id, permission=rbac.PERM_ORG_MODELS_READ)
+    return {"org_id": target_org, "logs": model_router.get_routing_logs(org_id=target_org, limit=limit)}
+
+
+@router.get("/studio/org/settings")
+async def get_org_settings(org_id: str | None = None):
+    """Read the organization's tone & AI governance policy (scoped to caller's org)."""
+    user = current_user_info()
+    try:
+        policy = org_policy.get_org_policy_for_user(user, org_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {
+        "policy": policy,
+        "presets": org_policy.list_presets(),
+        "can_edit": rbac.has_permission(user, rbac.PERM_ORG_POLICY_WRITE),
+        "role": rbac.normalize_role(user),
+    }
+
+
+@router.put("/studio/org/settings")
+async def update_org_settings(body: dict = Body(...)):
+    """Admin-only: update organization-wide communication tone and model lock settings."""
+    user = current_user_info()
+    try:
+        policy = org_policy.update_org_policy(
+            user,
+            tone_preset=body.get("tone_preset"),
+            tone_instructions=body.get("tone_instructions"),
+            enforce_tone=body.get("enforce_tone"),
+            default_model_mode=body.get("default_model_mode"),
+            allow_user_model_override=body.get("allow_user_model_override"),
+            target_org_id=body.get("org_id"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "policy": policy,
+        "presets": org_policy.list_presets(),
+        "can_edit": True,
+        "role": rbac.normalize_role(user),
+    }
+
+
+@router.get("/studio/org/members")
+async def list_org_members(org_id: str | None = None):
+    """Admin-only: list employees and admins in this organization."""
+    user = current_user_info()
+    try:
+        members = auth.list_org_members(user, org_id=org_id)
+        resolved_org = rbac.authorize(user, rbac.PERM_ORG_MEMBERS_READ, org_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {"org_id": resolved_org, "members": members}
+
+
+@router.post("/studio/org/members")
+async def create_org_member(body: dict = Body(...)):
+    """Admin-only: create/invite an employee or co-admin inside this organization."""
+    user = current_user_info()
+    try:
+        member = auth.create_org_member(
+            user,
+            username=str(body.get("username") or ""),
+            password=str(body.get("password") or ""),
+            email=body.get("email"),
+            role=str(body.get("role") or "employee"),
+            org_id=body.get("org_id"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except (auth.AuthError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"member": member}
+
+
+@router.patch("/studio/org/members/{user_id}")
+async def update_org_member(user_id: str, body: dict = Body(...)):
+    """Admin-only: change a member's role or status ('active' | 'disabled') inside this organization."""
+    user = current_user_info()
+    try:
+        member = auth.update_org_member(
+            user,
+            member_user_id=user_id,
+            role=body.get("role"),
+            status=body.get("status"),
+            target_org_id=body.get("org_id"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except (auth.AuthError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"member": member}
+
+
+@router.get("/studio/organizations")
+async def list_organizations():
+    """Super-admin only: list all organizations registered on the platform."""
+    user = current_user_info()
+    try:
+        rbac.authorize(user, rbac.PERM_ORG_LIST_ALL, "default")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {"organizations": OrganizationRepository.list_all()}
+
+
+@router.post("/studio/organizations")
+async def create_organization(body: dict = Body(...)):
+    """Super-admin only: provision a new organization tenant."""
+    user = current_user_info()
+    try:
+        rbac.authorize(user, rbac.PERM_ORG_CREATE, "default")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    name = " ".join(str(body.get("name") or "").strip().split())
+    if len(name) < 2 or len(name) > 80:
+        raise HTTPException(400, "Organization name must be 2-80 characters.")
+    slug = auth._slugify_org_name(str(body.get("slug") or name))
+    org_id = str(body.get("org_id") or f"org_{slug}").strip()
+    if OrganizationRepository.get_by_id(org_id) or OrganizationRepository.get_by_slug(slug):
+        raise HTTPException(400, "An organization with that id or slug already exists.")
+    org = OrganizationRepository.create(
+        org_id=org_id,
+        name=name,
+        slug=slug,
+        plan_tier=str(body.get("plan_tier") or "enterprise"),
+        status="active",
+        owner_user_id=user.get("id"),
+    )
+    return {"organization": org}

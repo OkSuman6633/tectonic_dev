@@ -1,26 +1,31 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
-import { Html, RoundedBox } from '@react-three/drei';
+import { RoundedBox } from '@react-three/drei';
 import { useReducedMotion } from 'framer-motion';
-import { CanvasTexture, SRGBColorSpace, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
+import {
+  AdditiveBlending,
+  CanvasTexture,
+  Color,
+  DoubleSide,
+  SRGBColorSpace,
+  type MeshBasicMaterial,
+  type MeshStandardMaterial,
+  type Sprite,
+} from 'three';
 import { useTelemetryStore } from '../../store/useTelemetryStore';
 import { MODULE_STATE_STYLES } from '../command/ModuleNode';
 import type { OfficePalette } from './Desk';
 import { moduleZoneKind, type CampusZoneKind, type Vec3 } from './officeLayout';
 import { useIsDarkMode } from '../../hooks/useIsDarkMode';
-
-/** Module calls often finish in milliseconds; keep a station illuminated briefly so real activity is perceptible. */
-const SERVING_LINGER_S = 1.6;
-
-function isServing(moduleId: string): boolean {
-  const s = useTelemetryStore.getState();
-  const mod = s.modules[moduleId];
-  if (!mod) return false;
-  if (mod.state === 'busy' || mod.state === 'booting') return true;
-  const calls = s.moduleCalls[moduleId];
-  const last = calls && calls.length ? calls[calls.length - 1].startedAt : 0;
-  return Date.now() / 1000 - last < SERVING_LINGER_S;
-}
+import {
+  ACTIVE_YELLOW,
+  ACTIVE_YELLOW_BRIGHT,
+  ACTIVE_YELLOW_CORE,
+  isModuleActivelyWorking,
+} from './officeActivity';
+import { ReactiveScreen, useCampusActivity } from './ActiveScreenHighlight';
+import { Halo } from './glow';
+import { OfficeWorkTag } from './OfficeWorkTag';
 
 function zoneAccentFor(kind: CampusZoneKind): { primary: string; secondary: string } {
   if (kind === 'tools') return { primary: '#F59E0B', secondary: '#FDE047' };
@@ -109,6 +114,7 @@ function StationImpl({
   id,
   position,
   facingYaw = Math.PI,
+  showLabel = false,
   isDark: propIsDark,
 }: {
   id: string;
@@ -122,13 +128,18 @@ function StationImpl({
   const isDark = propIsDark ?? hookIsDark;
 
   const reducedMotion = useReducedMotion();
+  const activityRef = useCampusActivity();
   const mod = useTelemetryStore((s) => s.modules[id]);
   const selected = useTelemetryStore((s) => s.selectedModuleId === id);
   const selectModule = useTelemetryStore((s) => s.selectModule);
-  const screenMat = useRef<MeshStandardMaterial>(null);
   const glowMat = useRef<MeshStandardMaterial>(null);
   const ledMat = useRef<MeshBasicMaterial>(null);
   const ringMat = useRef<MeshBasicMaterial>(null);
+  const perimeterMats = useRef<(MeshBasicMaterial | null)[]>([]);
+  const cornerMats = useRef<(MeshBasicMaterial | null)[]>([]);
+  const floorWashMat = useRef<MeshBasicMaterial>(null);
+  const activeHaloRef = useRef<Sprite>(null);
+  const activeBlendRef = useRef(0);
   const [hovered, setHovered] = useState(false);
   const [inAction, setInAction] = useState(false);
   const inActionRef = useRef(false);
@@ -140,34 +151,68 @@ function StationImpl({
     () => makeResourceScreen(mod?.label ?? id, accent, secondary, kind, isDark),
     [mod?.label, id, accent, secondary, kind, isDark],
   );
+  const idleBladeCol = useMemo(() => new Color(accent), [accent]);
+  const activeBladeCol = useMemo(() => new Color(ACTIVE_YELLOW_BRIGHT), []);
 
-  useFrame(({ clock }) => {
-    const live = useTelemetryStore.getState().modules[id];
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const s = useTelemetryStore.getState();
+    const live = s.modules[id];
     if (!live) return;
     const t = reducedMotion ? 0 : clock.elapsedTime;
-    const serving = isServing(id);
+    const serving = isModuleActivelyWorking(
+      id,
+      {
+        agents: s.agents,
+        agentOrder: s.agentOrder,
+        modules: s.modules,
+        moduleOrder: s.moduleOrder,
+        toolCalls: s.toolCalls,
+        moduleCalls: s.moduleCalls,
+        packets: s.packets,
+      },
+      undefined,
+      Date.now(),
+      activityRef?.current?.activeModules,
+    );
     if (serving !== inActionRef.current) {
       inActionRef.current = serving;
       setInAction(serving);
     }
+
+    activeBlendRef.current += ((serving ? 1 : 0) - activeBlendRef.current) * Math.min(1, dt * 8);
+    const ab = activeBlendRef.current;
     const wave = 0.5 + 0.5 * Math.sin(t * 5.8 + position[0]);
-    if (screenMat.current) {
-      screenMat.current.emissiveIntensity = serving ? 1.15 + 0.35 * wave : 0.58;
-    }
+
     if (glowMat.current) {
-      glowMat.current.emissiveIntensity = serving ? 2.4 + 0.65 * wave : 1.2;
+      glowMat.current.emissive.lerpColors(idleBladeCol, activeBladeCol, ab);
+      glowMat.current.emissiveIntensity = 0.75 + ab * (2.1 + 0.65 * wave);
     }
     if (ledMat.current) {
-      ledMat.current.color.set(live.state === 'error' ? '#EF4444' : serving ? '#34D399' : accent);
+      ledMat.current.color.set(live.state === 'error' ? '#EF4444' : serving ? ACTIVE_YELLOW_BRIGHT : accent);
     }
     if (ringMat.current) {
-      ringMat.current.opacity = selected ? 0.92 : serving ? 0.62 + 0.28 * wave : hoveredRef.current ? 0.55 : 0.24;
+      ringMat.current.opacity = serving ? 0.78 + 0.2 * wave : selected ? 0.85 : hoveredRef.current ? 0.52 : 0.14;
+    }
+    for (const m of perimeterMats.current) {
+      if (m) m.opacity = serving ? 0.82 + 0.16 * wave : selected ? 0.75 : hoveredRef.current ? 0.55 : 0;
+    }
+    for (const m of cornerMats.current) {
+      if (m) m.opacity = ab * (0.72 + 0.24 * wave);
+    }
+    if (floorWashMat.current) {
+      floorWashMat.current.opacity = ab * (0.24 + 0.08 * wave);
+    }
+    if (activeHaloRef.current) {
+      activeHaloRef.current.visible = ab > 0.02;
+      activeHaloRef.current.material.opacity = ab * (isDark ? 0.42 : 0.28) * (0.85 + 0.15 * wave);
     }
   });
 
   if (!mod) return null;
   const stateStyle = MODULE_STATE_STYLES[mod.state];
-  const activeColor = selected ? '#38BDF8' : inAction ? '#34D399' : accent;
+  const activeColor = inAction ? ACTIVE_YELLOW : selected ? '#38BDF8' : accent;
+  const showTag = showLabel || inAction || hovered || selected || mod.state === 'error';
 
   const stationRotY = facingYaw + Math.PI;
 
@@ -218,30 +263,94 @@ function StationImpl({
               ? '#A855F7'
               : '#00B8FF'
             : accent;
-    const outlineColor = selected ? '#38BDF8' : inAction ? '#34D399' : sectionAccent;
+    const outlineColor = inAction ? ACTIVE_YELLOW_BRIGHT : selected ? '#38BDF8' : sectionAccent;
     const showOutline = selected || inAction || hovered;
     const half = isCoreTarget ? (isProcess || isHub || isContent ? 1.85 : 1.62) : isMemory || isProcess || isHub || isContent ? 1.15 : 0.92;
+    const labelBadgeClass = inAction
+      ? isDark
+        ? 'border-yellow-400/90 bg-slate-950/88 text-white shadow-[0_10px_30px_rgba(250,204,21,0.3)] ring-1 ring-yellow-300/35'
+        : 'border-amber-500 bg-white/94 text-slate-950 shadow-[0_10px_28px_rgba(245,158,11,0.28)] ring-1 ring-amber-400/40'
+      : selected
+        ? isDark
+          ? 'border-cyan-400/85 bg-slate-950/88 text-white shadow-[0_10px_28px_rgba(56,189,248,0.25)]'
+          : 'border-blue-500 bg-white/94 text-slate-950 shadow-lg'
+        : isDark
+          ? 'border-slate-600/80 bg-slate-950/85 text-slate-100 shadow-xl'
+          : 'border-slate-300 bg-white/92 text-slate-900 shadow-lg';
+
     return (
       <group position={position} onClick={onClick} onDoubleClick={onClick} onPointerOver={hover(true)} onPointerOut={hover(false)}>
-        {/* Sleek perimeter telemetry outline hugging the hardware section (visible on hover/selection/active) */}
-        <group position={[0, 0.024, 0]} visible={showOutline}>
+        {/* Soft yellow beacon halo above active module (zero extra WebGL pointLight shaders) */}
+        <Halo
+          ref={activeHaloRef}
+          position={[0, isCoreTarget ? 2.4 : 1.75, 0]}
+          color={ACTIVE_YELLOW_BRIGHT}
+          size={isCoreTarget ? 4.2 : 2.8}
+          opacity={0}
+        />
+
+        {/* Sleek glowing yellow perimeter outline + corner light beacons when active, hovered, or selected */}
+        <group position={[0, 0.028, 0]} visible={showOutline} raycast={() => null}>
           {[
-            { pos: [0, 0, half] as Vec3, size: [half * 2 + 0.08, 0.022, 0.055] as Vec3 },
-            { pos: [0, 0, -half] as Vec3, size: [half * 2 + 0.08, 0.022, 0.055] as Vec3 },
-            { pos: [half, 0, 0] as Vec3, size: [0.055, 0.022, half * 2 + 0.08] as Vec3 },
-            { pos: [-half, 0, 0] as Vec3, size: [0.055, 0.022, half * 2 + 0.08] as Vec3 },
+            { pos: [0, 0, half] as Vec3, size: [half * 2 + 0.1, 0.032, 0.068] as Vec3 },
+            { pos: [0, 0, -half] as Vec3, size: [half * 2 + 0.1, 0.032, 0.068] as Vec3 },
+            { pos: [half, 0, 0] as Vec3, size: [0.068, 0.032, half * 2 + 0.1] as Vec3 },
+            { pos: [-half, 0, 0] as Vec3, size: [0.068, 0.032, half * 2 + 0.1] as Vec3 },
           ].map((seg, i) => (
             <mesh key={i} position={seg.pos}>
               <boxGeometry args={seg.size} />
               <meshBasicMaterial
-                ref={i === 0 ? ringMat : undefined}
+                ref={(el) => {
+                  perimeterMats.current[i] = el;
+                  if (i === 0) ringMat.current = el;
+                }}
                 color={outlineColor}
                 transparent
-                opacity={0.58}
+                opacity={0.78}
+                toneMapped={false}
                 depthWrite={false}
               />
             </mesh>
           ))}
+
+          {/* Luminous corner beacons & soft yellow floor aura when actively working */}
+          {inAction && (
+            <>
+              <mesh position={[0, -0.005, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <planeGeometry args={[half * 2.15, half * 2.15]} />
+                <meshBasicMaterial
+                  ref={floorWashMat}
+                  color={ACTIVE_YELLOW}
+                  transparent
+                  opacity={0.22}
+                  blending={AdditiveBlending}
+                  toneMapped={false}
+                  depthWrite={false}
+                />
+              </mesh>
+              {[
+                [-half, 0.48, -half] as Vec3,
+                [half, 0.48, -half] as Vec3,
+                [-half, 0.48, half] as Vec3,
+                [half, 0.48, half] as Vec3,
+              ].map((cPos, idx) => (
+                <mesh key={`pillar-${idx}`} position={cPos}>
+                  <cylinderGeometry args={[0.022, 0.032, 0.96, 8]} />
+                  <meshBasicMaterial
+                    ref={(el) => {
+                      cornerMats.current[idx] = el;
+                    }}
+                    color={ACTIVE_YELLOW_CORE}
+                    transparent
+                    opacity={0.85}
+                    blending={AdditiveBlending}
+                    toneMapped={false}
+                    depthWrite={false}
+                  />
+                </mesh>
+              ))}
+            </>
+          )}
         </group>
 
         {/* Transparent interactive click/hover bounding target matching the hardware silhouette */}
@@ -250,45 +359,19 @@ function StationImpl({
           <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
 
-        <Html position={[0, isCoreTarget ? 4.25 : 2.65, 0]} center distanceFactor={15} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-          <div
-            className={`office-tag flex min-w-[152px] max-w-[225px] flex-col rounded-xl border px-2.5 py-1.5 shadow-lg transition-all ${selected
-              ? isMemory || isProcess
-                ? isStm || id === 'finops'
-                  ? 'border-cyan-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-cyan-500/20'
-                  : 'border-purple-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-purple-500/20'
-                : 'border-amber-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-amber-500/20'
-              : hovered
-                ? 'border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50 shadow-xl'
-                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50'
-              }`}
-          >
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-[11.5px] font-semibold text-slate-900 dark:text-white">{mod.label}</span>
+        {showTag && (
+          <OfficeWorkTag position={[0, isCoreTarget ? 3.25 : 2.15, 0]} zIndexRange={[25, 0]}>
+            <div
+              className={`office-tag relative -translate-y-1/2 inline-flex max-w-[172px] items-center gap-1.5 rounded-full border px-2.5 py-0.5 whitespace-nowrap backdrop-blur-md transition-colors ${labelBadgeClass}`}
+            >
               <span
-                className="rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-slate-950"
-                style={{ backgroundColor: sectionAccent }}
-              >
-                {mod.category}
-              </span>
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${inAction ? 'animate-pulse shadow-[0_0_8px_#FACC15]' : ''}`}
+                style={{ background: inAction ? ACTIVE_YELLOW : stateStyle.color }}
+              />
+              <span className="truncate text-[11px] font-semibold tracking-tight">{mod.label}</span>
             </div>
-            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: stateStyle.color }} />
-                {stateStyle.label}
-              </span>
-              <span className="font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
-                {mod.totalCalls} calls{mod.activeCalls > 0 ? ` · ${mod.activeCalls} active` : ''}
-              </span>
-            </div>
-            {mod.lastOperation && (
-              <div className="mt-0.5 truncate border-t border-slate-200 dark:border-slate-700/80 pt-0.5 font-mono text-[9.5px] text-blue-600 dark:text-cyan-300">
-                {mod.lastOperation}
-                {mod.lastAgent ? ` · ${mod.lastAgent}` : ''}
-              </div>
-            )}
-          </div>
-        </Html>
+          </OfficeWorkTag>
+        )}
       </group>
     );
   }
@@ -304,14 +387,22 @@ function StationImpl({
 
   return (
     <group position={position} onClick={onClick} onDoubleClick={onClick} onPointerOver={hover(true)} onPointerOut={hover(false)}>
+      <Halo
+        ref={activeHaloRef}
+        position={[0, towerHeight * 0.65, 0]}
+        color={ACTIVE_YELLOW_BRIGHT}
+        size={2.8}
+        opacity={0}
+      />
+
       {/* Luminous floor energy pad ring */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.022, 0.15]}>
         <ringGeometry args={[0.92, 1.06, 40]} />
-        <meshBasicMaterial ref={ringMat} color={activeColor} transparent opacity={0.28} depthWrite={false} />
+        <meshBasicMaterial ref={ringMat} color={activeColor} transparent opacity={0.18} depthWrite={false} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.018, 0.15]}>
         <circleGeometry args={[0.92, 32]} />
-        <meshBasicMaterial color={accent} transparent opacity={inAction ? 0.18 : 0.07} depthWrite={false} />
+        <meshBasicMaterial color={inAction ? ACTIVE_YELLOW : accent} transparent opacity={inAction ? 0.24 : 0.05} depthWrite={false} />
       </mesh>
 
       <group rotation={[0, stationRotY, 0]}>
@@ -386,59 +477,44 @@ function StationImpl({
             <RoundedBox args={[1.06, 0.64, 0.035]} radius={0.018}>
               <meshStandardMaterial color={displayFrameColor} roughness={0.3} metalness={isDark ? 0.6 : 0.15} />
             </RoundedBox>
-            <mesh position={[0, 0, 0.022]}>
-              <planeGeometry args={[0.98, 0.56]} />
-              {screenTex ? (
-                <meshStandardMaterial
-                  ref={screenMat}
-                  map={screenTex}
-                  emissive="#FFFFFF"
-                  emissiveMap={screenTex}
-                  emissiveIntensity={0.62}
-                />
-              ) : (
-                <meshStandardMaterial ref={screenMat} color={isDark ? '#0F172A' : '#FFFFFF'} emissive={accent} emissiveIntensity={0.62} />
-              )}
-            </mesh>
+            <ReactiveScreen
+              moduleIds={[id]}
+              size={[0.98, 0.56]}
+              position={[0, 0, 0.022]}
+              texture={screenTex}
+              idleEmissiveIntensity={0.48}
+              fallbackColor={isDark ? '#0F172A' : '#FFFFFF'}
+              fallbackEmissive={accent}
+            />
           </group>
         </group>
       </group>
 
-      <Html position={[0, towerHeight + 0.9, 0]} center distanceFactor={15} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-        <div
-          className={`office-tag flex min-w-[152px] max-w-[225px] flex-col rounded-xl border px-2.5 py-1.5 shadow-lg transition-all ${selected
-            ? 'border-cyan-500 bg-white dark:bg-slate-950 text-slate-950 dark:text-slate-50 shadow-cyan-500/15'
-            : hovered
-              ? 'border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50 shadow-xl'
-              : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-50'
+      {showTag && (
+        <OfficeWorkTag position={[0, towerHeight + 0.55, 0]} zIndexRange={[25, 0]}>
+          <div
+            className={`office-tag relative -translate-y-1/2 inline-flex max-w-[172px] items-center gap-1.5 rounded-full border px-2.5 py-0.5 whitespace-nowrap backdrop-blur-md transition-colors ${
+              inAction
+                ? isDark
+                  ? 'border-yellow-400/90 bg-slate-950/90 text-white shadow-[0_6px_20px_rgba(250,204,21,0.28)] ring-1 ring-yellow-300/35'
+                  : 'border-amber-500 bg-white/95 text-slate-950 shadow-[0_6px_18px_rgba(245,158,11,0.24)] ring-1 ring-amber-400/40'
+                : selected
+                  ? isDark
+                    ? 'border-cyan-400/85 bg-slate-950/90 text-white shadow-cyan-500/20'
+                    : 'border-blue-500 bg-white/95 text-slate-950 shadow-md'
+                  : isDark
+                    ? 'border-slate-600/80 bg-slate-950/88 text-slate-100 shadow-lg'
+                    : 'border-slate-300 bg-white/94 text-slate-900 shadow-md'
             }`}
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="truncate text-[11.5px] font-semibold text-slate-900 dark:text-white">{mod.label}</span>
+          >
             <span
-              className="rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-slate-950"
-              style={{ backgroundColor: accent }}
-            >
-              {mod.category}
-            </span>
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${inAction ? 'animate-pulse shadow-[0_0_8px_#FACC15]' : ''}`}
+              style={{ background: inAction ? ACTIVE_YELLOW : stateStyle.color }}
+            />
+            <span className="truncate text-[11px] font-semibold tracking-tight">{mod.label}</span>
           </div>
-          <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
-            <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
-              <span className="h-1.5 w-1.5 rounded-full" style={{ background: stateStyle.color }} />
-              {stateStyle.label}
-            </span>
-            <span className="font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
-              {mod.totalCalls} calls{mod.activeCalls > 0 ? ` · ${mod.activeCalls} active` : ''}
-            </span>
-          </div>
-          {mod.lastOperation && (
-            <div className="mt-0.5 truncate border-t border-slate-200 dark:border-slate-700/80 pt-0.5 font-mono text-[9.5px] text-blue-600 dark:text-cyan-300">
-              {mod.lastOperation}
-              {mod.lastAgent ? ` · ${mod.lastAgent}` : ''}
-            </div>
-          )}
-        </div>
-      </Html>
+        </OfficeWorkTag>
+      )}
     </group>
   );
 }

@@ -102,6 +102,74 @@ if (-not $apifySecretExists) {
     Write-Host "  Secret 'apify-token' exists." -ForegroundColor Green
 }
 
+# Email OTP & Optional Provider Secrets (written without trailing PowerShell newline)
+function Set-CleanSecretFromValue($SecretName, $Value) {
+    $tmpFile = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllText($tmpFile, $Value.Trim(), (New-Object System.Text.UTF8Encoding($false)))
+        gcloud secrets create $SecretName --data-file=$tmpFile 2>$null | Out-Null
+    } finally {
+        Remove-Item -Force -ErrorAction SilentlyContinue $tmpFile
+    }
+}
+
+function Ensure-EnvSecret($SecretName, $EnvVarName, $PromptLabel, [switch]$Optional) {
+    $exists = gcloud secrets describe $SecretName --format="value(name)" 2>$null
+    if (-not $exists) {
+        $val = [Environment]::GetEnvironmentVariable($EnvVarName)
+        if ([string]::IsNullOrWhiteSpace($val) -and (Test-Path ".env")) {
+            $match = Select-String -Path ".env" -Pattern "^$EnvVarName=(.+)$" | Select-Object -First 1
+            if ($match) { $val = $match.Matches[0].Groups[1].Value.Trim().Trim('"').Trim("'") }
+        }
+        if ([string]::IsNullOrWhiteSpace($val) -and -not $Optional) {
+            $val = Read-Host "  Enter $PromptLabel (or press Enter to skip)"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($val)) {
+            Write-Host "  Creating secret '$SecretName'..."
+            Set-CleanSecretFromValue $SecretName $val
+            return $SecretName
+        }
+        Write-Host "  Skipping '$SecretName' (not provided)." -ForegroundColor DarkYellow
+        return $null
+    }
+    Write-Host "  Secret '$SecretName' exists." -ForegroundColor Green
+    return $SecretName
+}
+
+$anthropicSecretExists = Ensure-EnvSecret "anthropic-api-key" "ANTHROPIC_API_KEY" "ANTHROPIC_API_KEY (Claude models)" -Optional
+$smtpUserSecretExists = Ensure-EnvSecret "tectonic-smtp-user" "TECTONIC_SMTP_USER" "TECTONIC_SMTP_USER (service Gmail)"
+$smtpPassSecretExists = Ensure-EnvSecret "tectonic-smtp-app-password" "TECTONIC_SMTP_APP_PASSWORD" "TECTONIC_SMTP_APP_PASSWORD (16-char Gmail App Password)"
+
+# Optional billing secrets (synced silently from env/.env when present)
+$optionalBillingSecrets = @(
+    @{ Secret = "razorpay-key-id"; Env = "RAZORPAY_KEY_ID" },
+    @{ Secret = "razorpay-key-secret"; Env = "RAZORPAY_KEY_SECRET" },
+    @{ Secret = "razorpay-webhook-secret"; Env = "RAZORPAY_WEBHOOK_SECRET" },
+    @{ Secret = "stripe-secret-key"; Env = "STRIPE_SECRET_KEY" },
+    @{ Secret = "stripe-publishable-key"; Env = "STRIPE_PUBLISHABLE_KEY" },
+    @{ Secret = "stripe-webhook-secret"; Env = "STRIPE_WEBHOOK_SECRET" }
+)
+$billingSecretsSynced = @()
+foreach ($item in $optionalBillingSecrets) {
+    $sName = $item.Secret
+    $eName = $item.Env
+    $exists = gcloud secrets describe $sName --format="value(name)" 2>$null
+    if (-not $exists) {
+        $val = [Environment]::GetEnvironmentVariable($eName)
+        if ([string]::IsNullOrWhiteSpace($val) -and (Test-Path ".env")) {
+            $match = Select-String -Path ".env" -Pattern "^$eName=(.+)$" | Select-Object -First 1
+            if ($match) { $val = $match.Matches[0].Groups[1].Value.Trim().Trim('"').Trim("'") }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($val)) {
+            Write-Host "  Creating secret '$sName'..."
+            $val.Trim() | gcloud secrets create $sName --data-file=- 2>$null
+            $billingSecretsSynced += $sName
+        }
+    } else {
+        $billingSecretsSynced += $sName
+    }
+}
+
 # Step 3: Grant permissions
 Write-Host "[3/5] Setting up permissions..." -ForegroundColor Yellow
 $projectNumber = (gcloud projects describe $ProjectId --format="value(projectNumber)")
@@ -111,6 +179,10 @@ $cloudBuildSa = "$projectNumber@cloudbuild.gserviceaccount.com"
 # Grant Cloud Run service account access to secrets
 $secretsToBind = @("google-api-key", "tectonic-auth-secret")
 if ($apifySecretExists) { $secretsToBind += "apify-token" }
+if ($anthropicSecretExists) { $secretsToBind += "anthropic-api-key" }
+if ($smtpUserSecretExists) { $secretsToBind += "tectonic-smtp-user" }
+if ($smtpPassSecretExists) { $secretsToBind += "tectonic-smtp-app-password" }
+$secretsToBind += $billingSecretsSynced
 foreach ($secret in $secretsToBind) {
     gcloud secrets add-iam-policy-binding $secret `
         --member="serviceAccount:$serviceAccount" `
@@ -162,7 +234,10 @@ Write-Host ""
 Write-Host "[4/5] Building and deploying (this takes 5-15 minutes)..." -ForegroundColor Yellow
 Write-Host "  Submitting build to Cloud Build..."
 $apifySecretArg = if ($apifySecretExists) { "APIFY_TOKEN=apify-token:latest" } else { "" }
-gcloud builds submit --config=cloudbuild.yaml "--substitutions=_REGION=$Region,_SERVICE_NAME=$ServiceName,_STATE_BUCKET=$StateBucket,_APIFY_SECRET=$apifySecretArg"
+$anthropicSecretArg = if ($anthropicSecretExists) { "ANTHROPIC_API_KEY=anthropic-api-key:latest" } else { "" }
+$smtpUserSecretArg = if ($smtpUserSecretExists) { "TECTONIC_SMTP_USER=tectonic-smtp-user:latest" } else { "" }
+$smtpPassSecretArg = if ($smtpPassSecretExists) { "TECTONIC_SMTP_APP_PASSWORD=tectonic-smtp-app-password:latest" } else { "" }
+gcloud builds submit --config=cloudbuild.yaml "--substitutions=_REGION=$Region,_SERVICE_NAME=$ServiceName,_STATE_BUCKET=$StateBucket,_APIFY_SECRET=$apifySecretArg,_ANTHROPIC_SECRET=$anthropicSecretArg,_SMTP_USER_SECRET=$smtpUserSecretArg,_SMTP_PASS_SECRET=$smtpPassSecretArg"
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host "ERROR: Build failed. Check logs above." -ForegroundColor Red

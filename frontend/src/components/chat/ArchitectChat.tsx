@@ -154,9 +154,30 @@ export const ArchitectChat: React.FC = () => {
   const [inputVal, setInputVal] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const attach = useAttachments();
+  const rootRef = useRef<HTMLDivElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [autopilot, setAutopilot] = useState(readAutopilot);
+  const [isCompact, setIsCompact] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false));
+  const [compactHudExpanded, setCompactHudExpanded] = useState(false);
+
+  // Measure pane width so mobile / narrow split panels default to a compact HUD and maximize chat height.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => {
+      const compact = entry.contentRect.width < 520 || (typeof window !== 'undefined' && window.innerWidth < 768);
+      setIsCompact(compact);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const showExpandedHud = isCompact ? compactHudExpanded : !hudCollapsed;
+  const toggleHudPanel = () => {
+    if (isCompact) setCompactHudExpanded((v) => !v);
+    else setHudCollapsed(!hudCollapsed);
+  };
 
   const toggleAutopilot = () => {
     setAutopilot((on) => {
@@ -247,30 +268,31 @@ export const ArchitectChat: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] border-r border-slate-900/10 dark:border-white/10 relative overflow-hidden">
-      {/* Ambient iOS-style refractive glow layer */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl"
-      />
+    <div
+      ref={rootRef}
+      className="flex flex-col h-full bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] border-r border-slate-900/10 dark:border-white/10 relative overflow-hidden"
+    >
+      {/* Ambient iOS-style refractive glow layer (strictly isolated under z-0) */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <div className="absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl" />
+        <div className="absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl" />
+        <div className="absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl" />
+      </div>
 
-      {/* Pinned Collapsible HUD Requirement Card */}
-      <div className="relative z-10 shrink-0 border-b border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-900/55 px-3 py-2.5 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_8px_28px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_28px_-12px_rgba(0,0,0,0.5)] transition-all">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="flex min-w-0 items-center gap-2">
+      {/* Pinned Collapsible HUD Requirement Card (compact 1-row bar on mobile to maximize visible chat) */}
+      <div className="relative z-20 isolate shrink-0 border-b border-white/80 dark:border-white/10 bg-white/70 dark:bg-slate-900/60 px-2.5 py-1.5 sm:px-3 sm:py-2 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_8px_28px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_28px_-12px_rgba(0,0,0,0.5)] transition-all">
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <div className="h-2 w-2 shrink-0 rounded-full bg-sky-500 dark:bg-sky-400 shadow-[0_0_8px_rgba(14,165,233,0.75)] animate-pulse" />
-            <span className="flex items-center gap-1.5 text-[12px] font-semibold uppercase leading-none tracking-wider text-sky-700 dark:text-sky-400 truncate">
+            <span className="flex items-center gap-1 text-[11px] sm:text-[12px] font-semibold uppercase leading-none tracking-wider text-sky-700 dark:text-sky-400 truncate">
               <Target className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Architect HUD</span>
+              <span className="truncate">{isCompact ? 'HUD' : 'Architect HUD'}</span>
             </span>
+            {isCompact && (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-slate-900/10 dark:border-white/10 bg-white/65 dark:bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                {spec.tools.length}T · {spec.guardrails.length}G
+              </span>
+            )}
             {builderSessionId && (
               <span className="hidden xl:inline-flex h-[20px] shrink-0 items-center rounded-md bg-white/75 dark:bg-white/[0.07] px-1.5 font-mono text-[12px] leading-none text-slate-700 dark:text-slate-300 border border-slate-900/10 dark:border-white/15 shadow-sm" title={`Session: ${builderSessionId}`}>
                 sid:{builderSessionId.slice(0, 6)}
@@ -282,14 +304,14 @@ export const ArchitectChat: React.FC = () => {
             <button
               type="button"
               onClick={() => setHistoryOpen((v) => !v)}
-              className={`flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium leading-none transition-all shrink-0 ${
+              className={`flex h-6 sm:h-7 items-center gap-1 rounded-full border px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-medium leading-none transition-all shrink-0 ${
                 historyOpen
                   ? 'border-sky-500/45 bg-sky-500/20 text-sky-900 dark:text-sky-100'
                   : 'border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-white/10'
               }`}
               title="Toggle conversation history"
             >
-              <History className="h-3.5 w-3.5 shrink-0" />
+              <History className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
               <span className="hidden sm:inline">History</span>
               {conversations.length > 0 && (
                 <span className="font-mono text-[10px] opacity-80">{conversations.length}</span>
@@ -299,37 +321,39 @@ export const ArchitectChat: React.FC = () => {
             {/* Create Another Agent Button */}
             <button
               onClick={() => startNewBuilderSession()}
-              className="flex h-7 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/15 dark:bg-sky-500/20 px-2.5 text-[12px] font-semibold leading-none text-sky-800 dark:text-sky-200 shadow-sm backdrop-blur-md transition-all hover:bg-sky-500/25 dark:hover:bg-sky-500/30 hover:text-sky-950 dark:hover:text-white active:scale-95 shrink-0"
+              className="flex h-6 sm:h-7 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/15 dark:bg-sky-500/20 px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-semibold leading-none text-sky-800 dark:text-sky-200 shadow-sm backdrop-blur-md transition-all hover:bg-sky-500/25 dark:hover:bg-sky-500/30 hover:text-sky-950 dark:hover:text-white active:scale-95 shrink-0"
               title="Start a new session to create another agent"
             >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
               <span className="hidden sm:inline">New Agent</span>
             </button>
 
             <button
               onClick={() => refreshAllViews()}
               disabled={isRefreshing}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white disabled:opacity-60 shrink-0"
+              className="flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white disabled:opacity-60 shrink-0"
               title="Refresh all views (keeps this conversation)"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
-              onClick={() => setHudCollapsed(!hudCollapsed)}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white shrink-0"
-              title={hudCollapsed ? 'Expand HUD details' : 'Collapse HUD details'}
+              onClick={toggleHudPanel}
+              className="flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full text-slate-700 dark:text-slate-300 transition-colors hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white shrink-0"
+              title={showExpandedHud ? 'Collapse HUD details' : 'Expand HUD details & journey'}
             >
-              {hudCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+              {showExpandedHud ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Guided build journey: 7 interview steps, then Build and Deploy */}
-        <JourneyStepper journey={builderJourney} busy={isChatLoading || isGeneratingAgent} />
+        {/* Desktop shows JourneyStepper inline; Compact/Mobile tucks it inside expanded HUD to free maximum message space */}
+        {(!isCompact || showExpandedHud) && (
+          <JourneyStepper journey={builderJourney} busy={isChatLoading || isGeneratingAgent} />
+        )}
 
         {/* HUD Content */}
-        {!hudCollapsed && (
-          <div className="mt-2.5 max-h-[160px] overflow-y-auto pr-1 space-y-2 animate-in fade-in duration-200 scrollbar-thin">
+        {showExpandedHud && (
+          <div className="mt-2 max-h-[145px] overflow-y-auto pr-1 space-y-2 animate-in fade-in duration-200 scrollbar-thin">
             {/* Goal */}
             <div className="rounded-2xl border border-white/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-inner backdrop-blur-xl">
               <span className="mb-1 block text-[12px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">Identified Goal</span>
@@ -408,7 +432,7 @@ export const ArchitectChat: React.FC = () => {
 
         <div
           ref={chatScrollRef}
-          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden p-3.5 space-y-4 scroll-smooth min-h-0"
+          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3.5 space-y-3.5 sm:space-y-4 scroll-smooth min-h-0"
         >
         {chatMessages.map((msg) => {
           const isUser = msg.sender === 'user';
@@ -611,7 +635,7 @@ export const ArchitectChat: React.FC = () => {
 
       {/* Follow-ups for the latest reply */}
       {!isWelcome && !isChatLoading && (
-        <div className="relative z-10 flex shrink-0 items-center gap-2 overflow-x-auto border-t border-white/80 dark:border-white/10 bg-white/60 dark:bg-slate-900/55 backdrop-blur-2xl backdrop-saturate-150 px-3 py-1.5 no-scrollbar">
+        <div className="relative z-20 flex shrink-0 items-center gap-2 overflow-x-auto border-t border-white/80 dark:border-white/10 bg-white/60 dark:bg-slate-900/55 backdrop-blur-2xl backdrop-saturate-150 px-2.5 sm:px-3 py-1.5 no-scrollbar">
           <span className="typo-metadata shrink-0 uppercase font-semibold leading-none text-slate-600 dark:text-slate-400">Next:</span>
           {followUps(lastAssistant).map((f) => (
             <button
@@ -628,27 +652,29 @@ export const ArchitectChat: React.FC = () => {
         </div>
       )}
 
-      {/* Input Chat Box */}
+      {/* Input Chat Box (elevated stacking context z-30 so pickers/mentions never overlap text or clip) */}
       <form onSubmit={handleSubmit} onDrop={attach.onDrop} onDragOver={(e) => e.preventDefault()}
-        className="relative z-10 p-3 border-t border-white/80 dark:border-white/10 bg-white/65 dark:bg-slate-900/60 backdrop-blur-2xl backdrop-saturate-150 shrink-0 shadow-[0_-8px_30px_-12px_rgba(15,23,42,0.1)] dark:shadow-[0_-8px_30px_-12px_rgba(0,0,0,0.45)]">
-        <div className="mb-2 flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0 flex-1">
+        className="relative z-30 isolate p-2 sm:p-3 border-t border-white/80 dark:border-white/10 bg-white/70 dark:bg-slate-900/65 backdrop-blur-2xl backdrop-saturate-150 shrink-0 shadow-[0_-8px_30px_-12px_rgba(15,23,42,0.1)] dark:shadow-[0_-8px_30px_-12px_rgba(0,0,0,0.45)]">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <AgentTargetPicker />
           </div>
-          <SearchProviderPicker />
-          <button
-            type="button"
-            onClick={toggleAutopilot}
-            aria-pressed={autopilot}
-            className={`typo-status inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold leading-none transition-all shadow-sm backdrop-blur-md ${autopilot
-                ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 border-sky-500/40 shadow-[0_0_12px_-4px_rgba(14,165,233,0.65)]'
-                : 'bg-white/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 border-slate-900/10 dark:border-white/15 hover:text-slate-950 dark:hover:text-white hover:bg-white dark:hover:bg-white/10'}`}
-            title="Ask anything: Tectonic answers directly, asks one of your agents, or builds an agent only when the job needs one"
-          >
-            <Zap className={`h-3 w-3 shrink-0 ${autopilot ? 'fill-sky-500 text-sky-500 dark:fill-sky-400 dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'}`} />
-            <span className="hidden xs:inline">Autopilot</span>
-            <span className="uppercase">{autopilot ? 'on' : 'off'}</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <SearchProviderPicker />
+            <button
+              type="button"
+              onClick={toggleAutopilot}
+              aria-pressed={autopilot}
+              className={`typo-status inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 sm:px-2.5 font-semibold leading-none transition-all shadow-sm backdrop-blur-md ${autopilot
+                  ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 border-sky-500/40 shadow-[0_0_12px_-4px_rgba(14,165,233,0.65)]'
+                  : 'bg-white/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 border-slate-900/10 dark:border-white/15 hover:text-slate-950 dark:hover:text-white hover:bg-white dark:hover:bg-white/10'}`}
+              title="Ask anything: Tectonic answers directly, asks one of your agents, or builds an agent only when the job needs one"
+            >
+              <Zap className={`h-3 w-3 shrink-0 ${autopilot ? 'fill-sky-500 text-sky-500 dark:fill-sky-400 dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'}`} />
+              <span className="hidden sm:inline">Autopilot</span>
+              <span className="uppercase">{autopilot ? 'on' : 'off'}</span>
+            </button>
+          </div>
         </div>
         {(attach.files.length > 0 || attach.error) && (
           <div className="mb-2 space-y-1">

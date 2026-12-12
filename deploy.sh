@@ -79,6 +79,33 @@ elif [ -n "${APIFY_TOKEN:-}" ]; then
     echo "  Secret 'apify-token' created from environment!"
     HAS_APIFY=1
 fi
+HAS_ANTHROPIC=0
+if gcloud secrets describe anthropic-api-key --project="$PROJECT_ID" &>/dev/null; then
+    echo "  Secret 'anthropic-api-key' exists."
+    HAS_ANTHROPIC=1
+elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+    printf "%s" "$ANTHROPIC_API_KEY" | gcloud secrets create anthropic-api-key --data-file=- --project="$PROJECT_ID"
+    echo "  Secret 'anthropic-api-key' created from environment!"
+    HAS_ANTHROPIC=1
+fi
+
+HAS_SMTP_USER=0
+if gcloud secrets describe tectonic-smtp-user --project="$PROJECT_ID" &>/dev/null; then
+    echo "  Secret 'tectonic-smtp-user' exists."
+    HAS_SMTP_USER=1
+elif [ -n "${TECTONIC_SMTP_USER:-}" ]; then
+    printf "%s" "$TECTONIC_SMTP_USER" | gcloud secrets create tectonic-smtp-user --data-file=- --project="$PROJECT_ID"
+    HAS_SMTP_USER=1
+fi
+
+HAS_SMTP_PASS=0
+if gcloud secrets describe tectonic-smtp-app-password --project="$PROJECT_ID" &>/dev/null; then
+    echo "  Secret 'tectonic-smtp-app-password' exists."
+    HAS_SMTP_PASS=1
+elif [ -n "${TECTONIC_SMTP_APP_PASSWORD:-}" ]; then
+    printf "%s" "$TECTONIC_SMTP_APP_PASSWORD" | gcloud secrets create tectonic-smtp-app-password --data-file=- --project="$PROJECT_ID"
+    HAS_SMTP_PASS=1
+fi
 echo ""
 
 # Step 3: Setting up IAM permissions
@@ -96,6 +123,9 @@ if [ "$HAS_APIFY" -eq 1 ]; then
         --project="$PROJECT_ID" \
         --quiet &>/dev/null || true
 fi
+if [ "$HAS_ANTHROPIC" -eq 1 ]; then SECRETS_LIST+=("anthropic-api-key"); fi
+if [ "$HAS_SMTP_USER" -eq 1 ]; then SECRETS_LIST+=("tectonic-smtp-user"); fi
+if [ "$HAS_SMTP_PASS" -eq 1 ]; then SECRETS_LIST+=("tectonic-smtp-app-password"); fi
 for secret in "${SECRETS_LIST[@]}"; do
     gcloud secrets add-iam-policy-binding "$secret" \
         --member="serviceAccount:$SERVICE_ACCOUNT" \
@@ -139,7 +169,19 @@ APIFY_SECRET=""
 if [ "$HAS_APIFY" -eq 1 ]; then
     APIFY_SECRET="APIFY_TOKEN=apify-token:latest"
 fi
-gcloud builds submit --config=cloudbuild.yaml --substitutions=_REGION="$REGION",_SERVICE_NAME="$SERVICE_NAME",_STATE_BUCKET="$STATE_BUCKET",_APIFY_SECRET="$APIFY_SECRET" --project="$PROJECT_ID"
+ANTHROPIC_SECRET=""
+if [ "$HAS_ANTHROPIC" -eq 1 ]; then
+    ANTHROPIC_SECRET="ANTHROPIC_API_KEY=anthropic-api-key:latest"
+fi
+SMTP_USER_SECRET=""
+if [ "$HAS_SMTP_USER" -eq 1 ]; then
+    SMTP_USER_SECRET="TECTONIC_SMTP_USER=tectonic-smtp-user:latest"
+fi
+SMTP_PASS_SECRET=""
+if [ "$HAS_SMTP_PASS" -eq 1 ]; then
+    SMTP_PASS_SECRET="TECTONIC_SMTP_APP_PASSWORD=tectonic-smtp-app-password:latest"
+fi
+gcloud builds submit --config=cloudbuild.yaml --substitutions=_REGION="$REGION",_SERVICE_NAME="$SERVICE_NAME",_STATE_BUCKET="$STATE_BUCKET",_APIFY_SECRET="$APIFY_SECRET",_ANTHROPIC_SECRET="$ANTHROPIC_SECRET",_SMTP_USER_SECRET="$SMTP_USER_SECRET",_SMTP_PASS_SECRET="$SMTP_PASS_SECRET" --project="$PROJECT_ID"
 echo "  Done!"
 echo ""
 

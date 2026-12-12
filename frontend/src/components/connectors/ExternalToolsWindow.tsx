@@ -5,6 +5,7 @@ import { accountLabel } from '../../services/connectorsApi';
 import type { ConnectionSummary, ConnectorSpec } from '../../types/connectors';
 import { BackendGate, Button, Chip, ErrorNote, StatusPill } from '../platform/ui';
 import { CredentialForm } from './CredentialForm';
+import { McpSection } from './McpSection';
 
 const expiresIn = (expiresAt?: number): string => {
   if (!expiresAt) return '';
@@ -117,27 +118,30 @@ function ConnectorCard({ spec }: { spec: ConnectorSpec }) {
  * choose what to query — the connection itself is always made here, never in the chat.
  */
 export const ExternalToolsWindow: React.FC = () => {
-  const { catalog, connections, loaded, error, load } = useConnectorsStore();
+  const { catalog, connections, mcpServers, loaded, error, load } = useConnectorsStore();
   useEffect(() => { load(); }, [load]);
-  const active = connections.filter((c) => c.status === 'active').length;
+  const activeBuiltIn = connections.filter((c) => c.status === 'active').length;
+  const activeMcp = mcpServers.filter((s) => s.enabled && s.status === 'connected').length;
+  const active = activeBuiltIn + activeMcp;
 
   return (
     <BackendGate loading={!loaded} error={error}>
       <div className="flex h-full flex-col overflow-y-auto p-3">
         <div className="mb-3 flex items-start justify-between gap-3">
           <p className="text-[11.5px] leading-relaxed text-[var(--studio-text-secondary)]">
-            Connect your clients' data sources once. Every agentic workflow uses these connections; if one is missing
-            or fails, the agent tells you in the chat.
+            Connect MCP servers and client data sources once. Every agentic workflow in Tectonic uses them automatically
+            until you disconnect.
           </p>
           <span className="shrink-0 text-[11px] tabular-nums text-[var(--studio-text-muted)]">{active} connected</span>
         </div>
         <ErrorNote error={loaded && error ? error : null} />
         <div className="space-y-3">
+          <McpSection />
           {catalog.map((spec) => <ConnectorCard key={spec.name} spec={spec} />)}
         </div>
         <p className="mt-4 flex items-center gap-1.5 text-[10.5px] text-[var(--studio-text-muted)]">
-          <Lock className="h-3 w-3 shrink-0" /> Credentials are checked with the provider, encrypted and expire automatically.
-          The AI model never sees them, only the data it fetches. Meta campaigns agents stage are always paused.
+          <Lock className="h-3 w-3 shrink-0" /> Credentials and MCP secrets are verified live, Fernet-encrypted at rest,
+          and never shown to the AI model. MCP connections persist until you disconnect.
         </p>
       </div>
     </BackendGate>
@@ -147,12 +151,17 @@ export const ExternalToolsWindow: React.FC = () => {
 /** Title-bar status: how many connections are live, and whether one failed. */
 export function ExternalToolsStatus() {
   const connections = useConnectorsStore((s) => s.connections);
-  const failed = connections.filter((c) => c.status !== 'active').length;
-  const live = connections.length - failed;
-  if (!connections.length) return null;
+  const mcpServers = useConnectorsStore((s) => s.mcpServers);
+  const failedBuiltIn = connections.filter((c) => c.status !== 'active').length;
+  const failedMcp = mcpServers.filter((s) => s.enabled && s.status === 'error').length;
+  const liveBuiltIn = connections.length - failedBuiltIn;
+  const liveMcp = mcpServers.filter((s) => s.enabled && s.status === 'connected').length;
+  const total = liveBuiltIn + liveMcp;
+  const failed = failedBuiltIn + failedMcp;
+  if (!total && !failed) return null;
   return (
     <span className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10px] ${failed ? 'text-rose-300' : 'text-emerald-300'}`}>
-      {live} connected{failed ? ` · ${failed} failed` : ''}
+      {total} connected{failed ? ` · ${failed} failed` : ''}
     </span>
   );
 }

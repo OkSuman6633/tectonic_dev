@@ -404,6 +404,72 @@ class ApiService {
     return this.settingsCall('/studio/settings/custom', 'DELETE');
   }
 
+  // --- Enterprise Organization Tone, Policy & RBAC -----------------------------------------
+  public async getOrgSettings(orgId?: string): Promise<import('../types/agent').OrgSettingsResponse> {
+    const qs = orgId ? `?org_id=${encodeURIComponent(orgId)}` : '';
+    const res = await fetch(`/studio/org/settings${qs}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Failed to load organization settings (${res.status})`);
+    return data as import('../types/agent').OrgSettingsResponse;
+  }
+
+  public async updateOrgSettings(payload: {
+    org_id?: string;
+    tone_preset?: string;
+    tone_instructions?: string;
+    enforce_tone?: boolean;
+    default_model_mode?: 'default' | 'tectonic_chosen';
+    allow_user_model_override?: boolean;
+  }): Promise<import('../types/agent').OrgSettingsResponse> {
+    const res = await fetch('/studio/org/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Failed to update organization settings (${res.status})`);
+    return data as import('../types/agent').OrgSettingsResponse;
+  }
+
+  public async getOrgMembers(orgId?: string): Promise<{ org_id: string; members: import('../types/agent').OrgMember[] }> {
+    const qs = orgId ? `?org_id=${encodeURIComponent(orgId)}` : '';
+    const res = await fetch(`/studio/org/members${qs}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Failed to load organization members (${res.status})`);
+    return data;
+  }
+
+  public async createOrgMember(payload: {
+    username: string;
+    password: string;
+    email?: string;
+    role: 'employee' | 'org_admin';
+    org_id?: string;
+  }): Promise<{ member: import('../types/agent').OrgMember }> {
+    const res = await fetch('/studio/org/members', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Failed to create member (${res.status})`);
+    return data;
+  }
+
+  public async updateOrgMember(
+    userId: string,
+    payload: { role?: 'employee' | 'org_admin'; status?: 'active' | 'disabled'; org_id?: string }
+  ): Promise<{ member: import('../types/agent').OrgMember }> {
+    const res = await fetch(`/studio/org/members/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Failed to update member (${res.status})`);
+    return data;
+  }
+
   // --- Environment & API Key Management (Zero LLM Interaction) ---
   public async getEnvConfig(): Promise<EnvConfig> {
     try {
@@ -1302,9 +1368,9 @@ class ApiService {
   }
 
   public async createApiKey(payload: {
-    username: string;
-    password: string;
     name: string;
+    username?: string;
+    password?: string;
     scopes?: string[];
     allowed_agents?: string[];
     rate_limit_rpm?: number | null;
@@ -1346,7 +1412,7 @@ class ApiService {
 
   public async rotateApiKey(
     keyId: string,
-    payload: { username: string; password: string; grace_seconds?: number }
+    payload: { username?: string; password?: string; grace_seconds?: number } = {}
   ): Promise<import('../types/agent').ApiKeyCreateResponse> {
     const res = await fetch(`/api/keys/${encodeURIComponent(keyId)}/rotate`, {
       method: 'POST',
@@ -1368,10 +1434,14 @@ class ApiService {
     }
   }
 
-  public async getApiUsage(keyId?: string, limit: number = 50): Promise<import('../types/agent').ApiUsageSummary> {
+  public async getApiUsage(
+    keyId?: string,
+    limit: number = 50,
+    scope: 'personal' | 'enterprise' = 'personal'
+  ): Promise<import('../types/agent').ApiUsageSummary> {
     const url = keyId
       ? `/api/keys/${encodeURIComponent(keyId)}/usage?limit=${limit}`
-      : `/api/usage?limit=${limit}`;
+      : `/api/usage?limit=${limit}&scope=${encodeURIComponent(scope)}`;
     const res = await fetch(url);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

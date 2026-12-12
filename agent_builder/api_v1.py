@@ -21,7 +21,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import api_keys, directory, editor, entitlements, studio_api
+from . import api_keys, directory, editor, entitlements, rbac, studio_api
 from .db import ApiUsageRepository, ConversationRepository, RunRepository
 from .workspace import adk_user, as_user, current_user, output_dir
 
@@ -307,10 +307,19 @@ def _spawn_background_run(
 
 
 # --- API Key Management (/v1/keys & /api/keys) ----------------------------------------------------
+def _actor_user_info() -> dict[str, Any] | None:
+    uid = _actor_user_id()
+    if uid:
+        return studio_api.current_user_info()
+    if not studio_api.auth_enabled():
+        return dict(studio_api._LOCAL_USER, id="local")
+    return None
+
+
 def _create_key_handler(body: dict[str, Any]) -> dict[str, Any]:
     identifier = str(body.get("username") or body.get("user_id") or body.get("email") or body.get("identifier") or "")
     password = str(body.get("password") or "")
-    name = str(body.get("name") or "API Key")
+    name = str(body.get("name") or f"API Key {time.strftime('%Y-%m-%d')}")
     scopes = body.get("scopes")
     if isinstance(body.get("preset"), str) and not scopes:
         scopes = api_keys.SCOPE_PRESETS.get(body["preset"].strip().lower())
@@ -318,7 +327,8 @@ def _create_key_handler(body: dict[str, Any]) -> dict[str, Any]:
     rate_limit_rpm = body.get("rate_limit_rpm")
     expires_in_days = body.get("expires_in_days")
 
-    expected_uid = _actor_user_id()
+    expected_uid = _actor_user_id() or (None if studio_api.auth_enabled() else "local")
+    session_authed = bool(expected_uid)
     try:
         return api_keys.create_key(
             identifier=identifier,
@@ -329,6 +339,7 @@ def _create_key_handler(body: dict[str, Any]) -> dict[str, Any]:
             rate_limit_rpm=rate_limit_rpm,
             expires_in_days=expires_in_days,
             expected_user_id=expected_uid,
+            allow_session_bypass=session_authed,
         )
     except api_keys.ApiKeyAuthError as exc:
         raise HTTPException(401, str(exc)) from exc
@@ -340,7 +351,8 @@ def _rotate_key_handler(key_id: str, body: dict[str, Any]) -> dict[str, Any]:
     identifier = str(body.get("username") or body.get("user_id") or body.get("email") or body.get("identifier") or "")
     password = str(body.get("password") or "")
     grace_seconds = int(body.get("grace_seconds") or 0)
-    expected_uid = _actor_user_id()
+    expected_uid = _actor_user_id() or (None if studio_api.auth_enabled() else "local")
+    session_authed = bool(expected_uid)
     try:
         return api_keys.rotate_key(
             key_id=key_id,
@@ -348,6 +360,7 @@ def _rotate_key_handler(key_id: str, body: dict[str, Any]) -> dict[str, Any]:
             password=password,
             grace_seconds=grace_seconds,
             expected_user_id=expected_uid,
+            allow_session_bypass=session_authed,
         )
     except api_keys.ApiKeyAuthError as exc:
         raise HTTPException(401, str(exc)) from exc
@@ -359,19 +372,48 @@ def _rotate_key_handler(key_id: str, body: dict[str, Any]) -> dict[str, Any]:
 @v1_router.post("/keys")
 @keys_compat_router.post("/keys")
 async def create_api_key(body: dict = Body(...)) -> dict[str, Any]:
-    """Create a ``tec_live_`` API key (strictly verifies user ID / username + password)."""
+    """Create a ``tec_live_`` API key (session-authenticated in portal, password-gated headlessly)."""
     return _create_key_handler(body)
 
 
 @v1_router.get("/keys")
 @keys_compat_router.get("/keys")
-async def list_api_keys() -> dict[str, Any]:
+async def list_api_keys(org_id: str | None = None) -> dict[str, Any]:
     uid = _require_key_owner()
+    actor = _actor_user_info()
+    admin_view = bool(actor and rbac.is_org_admin(actor))
+    enterprise_keys: list[dict[str, Any]] = []
+    if admin_view:
+        try:
+            enterprise_keys = api_keys.list_enterprise_keys(actor, org_id=org_id)
+        except PermissionError:
+            enterprise_keys = []
     return {
         "keys": api_keys.list_keys(uid),
+        "enterprise_keys": enterprise_keys,
+        "is_admin": admin_view,
+        "rbac_role": rbac.normalize_role(actor) if actor else "employee",
+        "org_id": rbac.effective_org_id(actor) if actor else "default",
         "scopes": list(api_keys.ALL_SCOPES),
         "presets": api_keys.SCOPE_PRESETS,
         "plan_default_rpm": api_keys.PLAN_DEFAULT_RPM.get(entitlements.effective_plan_id(uid if uid != "local" else None), 20),
+    }
+
+
+@v1_router.get("/admin/keys")
+@keys_compat_router.get("/keys/enterprise")
+async def list_enterprise_api_keys(org_id: str | None = None) -> dict[str, Any]:
+    """Admin-only: inspect every API key across the organization (or all orgs for super_admin)."""
+    _require_key_owner()
+    actor = _actor_user_info()
+    try:
+        items = api_keys.list_enterprise_keys(actor, org_id=org_id)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {
+        "keys": items,
+        "rbac_role": rbac.normalize_role(actor),
+        "org_id": rbac.effective_org_id(actor) if not (rbac.is_super_admin(actor) and not org_id) else "all",
     }
 
 
@@ -407,7 +449,14 @@ async def rotate_api_key(key_id: str, body: dict = Body(...)) -> dict[str, Any]:
 @keys_compat_router.delete("/keys/{key_id}")
 async def revoke_api_key(key_id: str) -> dict[str, Any]:
     uid = _require_key_owner()
-    revoked = api_keys.revoke_key(uid, key_id)
+    actor = _actor_user_info()
+    actor_name = str((actor or {}).get("username") or uid)
+    revoked = api_keys.revoke_key(uid, key_id, revoked_by=actor_name)
+    if revoked is None and actor and rbac.is_org_admin(actor):
+        try:
+            revoked = api_keys.revoke_key_as_admin(actor, key_id)
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
     if revoked is None:
         raise HTTPException(404, "API key not found")
     return {"revoked": True, "api_key": revoked}
@@ -424,8 +473,16 @@ async def get_single_key_usage(key_id: str, limit: int = 50) -> dict[str, Any]:
 
 @v1_router.get("/usage")
 @keys_compat_router.get("/usage")
-async def get_account_api_usage(limit: int = 50) -> dict[str, Any]:
+async def get_account_api_usage(limit: int = 50, scope: str = "personal", org_id: str | None = None) -> dict[str, Any]:
     uid = _require_key_owner()
+    if scope == "enterprise":
+        actor = _actor_user_info()
+        try:
+            resolved_org = rbac.authorize(actor, rbac.PERM_ORG_MEMBERS_READ, org_id)
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        target_org = None if (rbac.is_super_admin(actor) and not (org_id and org_id.strip())) else resolved_org
+        return ApiUsageRepository.summary_for_org(target_org, limit=limit)
     return ApiUsageRepository.summary_for_user(uid, limit=limit)
 
 
@@ -1031,3 +1088,68 @@ async def v1_custom_clear() -> dict[str, Any]:
 @v1_router.post("/settings/mode")
 async def v1_settings_mode(body: dict = Body(...)) -> dict[str, Any]:
     return await studio_api.studio_mode(body)
+
+
+@v1_router.get("/admin/models/registry")
+async def v1_get_model_registry(org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.get_model_registry(org_id=org_id)
+
+
+@v1_router.put("/admin/models/registry")
+async def v1_replace_model_registry(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.replace_model_registry(body)
+
+
+@v1_router.post("/admin/models/registry")
+async def v1_upsert_model_registry(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.upsert_model_registry_entry(body)
+
+
+@v1_router.delete("/admin/models/registry/{model_id:path}")
+async def v1_delete_model_registry(model_id: str, org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.delete_model_registry_entry(model_id, org_id=org_id)
+
+
+@v1_router.post("/admin/models/registry/reset")
+async def v1_reset_model_registry(body: dict = Body(default_factory=dict)) -> dict[str, Any]:
+    return await studio_api.reset_model_registry(body)
+
+
+@v1_router.get("/admin/models/routing-logs")
+async def v1_model_routing_logs(org_id: str | None = None, limit: int = 50) -> dict[str, Any]:
+    return await studio_api.get_model_routing_logs(org_id=org_id, limit=limit)
+
+
+@v1_router.get("/admin/org/settings")
+async def v1_get_org_settings(org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.get_org_settings(org_id=org_id)
+
+
+@v1_router.put("/admin/org/settings")
+async def v1_update_org_settings(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.update_org_settings(body)
+
+
+@v1_router.get("/admin/org/members")
+async def v1_list_org_members(org_id: str | None = None) -> dict[str, Any]:
+    return await studio_api.list_org_members(org_id=org_id)
+
+
+@v1_router.post("/admin/org/members")
+async def v1_create_org_member(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.create_org_member(body)
+
+
+@v1_router.patch("/admin/org/members/{user_id}")
+async def v1_update_org_member(user_id: str, body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.update_org_member(user_id, body)
+
+
+@v1_router.get("/admin/organizations")
+async def v1_list_organizations() -> dict[str, Any]:
+    return await studio_api.list_organizations()
+
+
+@v1_router.post("/admin/organizations")
+async def v1_create_organization(body: dict = Body(...)) -> dict[str, Any]:
+    return await studio_api.create_organization(body)

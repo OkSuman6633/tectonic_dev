@@ -69,8 +69,16 @@ export const LiveAgentRunner: React.FC = () => {
   } = useAgentStudioStore();
   const revealWindow = useWorkspaceStore((s) => s.reveal);
   const [showModelSettings, setShowModelSettings] = useState(false);
-  // Every workflow runs on the Agent Builder's current model (its default or the user's custom choice).
-  const workflowModel = studioSettings?.model ?? 'Builder model';
+  const workflowModel =
+    studioSettings?.mode === 'tectonic_chosen'
+      ? 'Tectonic chosen'
+      : studioSettings?.model ?? 'Tectonic default';
+  const workflowModeLabel =
+    studioSettings?.mode === 'tectonic_chosen'
+      ? 'Auto'
+      : studioSettings?.mode === 'custom' && !studioSettings?.custom_error
+        ? 'User chosen'
+        : 'Tectonic default';
 
   const [inputVal, setInputVal] = useState('');
   const attach = useAttachments();
@@ -173,8 +181,8 @@ export const LiveAgentRunner: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-studio-surface/40 backdrop-blur-xl relative">
       {/* Sandbox Header */}
-      <div className="p-3 border-b border-studio-border bg-studio-card/80 flex items-center justify-between z-20">
-        <div className="flex items-center gap-3">
+      <div className="p-2.5 sm:p-3 border-b border-studio-border bg-studio-card/80 flex flex-wrap items-center justify-between gap-2 z-20">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
           
           {/* Agent Switcher Dropdown */}
@@ -242,7 +250,7 @@ export const LiveAgentRunner: React.FC = () => {
             >
               <Cpu className="w-3.5 h-3.5 text-sky-400" />
               <span>{workflowModel}</span>
-              <span className="text-[10px] text-sky-400/70">· Builder model</span>
+              <span className="text-[10px] text-sky-400/70">· {workflowModeLabel}</span>
             </button>
           )}
 
@@ -283,7 +291,7 @@ export const LiveAgentRunner: React.FC = () => {
         </div>
 
         {/* Right Header Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {/* Active Tool Trace Indicator */}
           {activeToolTrace && (
             <div className="px-2.5 py-1 rounded-md bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-mono flex items-center gap-1.5 animate-pulse">
@@ -587,9 +595,9 @@ export const LiveAgentRunner: React.FC = () => {
             <span>Human approval required: submit again to apply this agent change, verify it, and start a new sandbox run.</span>
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           {/* Run the agent, or describe a change to it (applied, verified, then re-run) */}
-          <div className="flex shrink-0 items-center rounded-xl bg-studio-surface/90 border border-white/10 p-0.5">
+          <div className="flex self-start sm:self-auto shrink-0 items-center rounded-xl bg-studio-surface/90 border border-white/10 p-0.5">
             <button
               type="button"
               onClick={() => setMode('run')}

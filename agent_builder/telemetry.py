@@ -169,8 +169,40 @@ class TelemetryHub:
             self._sticky.pop(("AGENT_CREATED", current_user(), agent_id), None)
         self.emit("AGENT_DELETED", ids=list(agent_ids), **payload)
 
+    def ensure_mcp_module(self) -> None:
+        """Register the MCP Gateway platform station once (shared across late-joining WebSocket clients)."""
+        if ("MODULE_REGISTERED", None, "mcp") in self._sticky:
+            return
+        now = time.time()
+        reg_event = {
+            "type": "MODULE_REGISTERED",
+            "seq": next(self._seq),
+            "timestamp": now,
+            "owner": None,
+            "module": "mcp",
+            "label": "MCP Gateway",
+            "description": "External Model Context Protocol (MCP) servers connected by the user.",
+            "category": "integration",
+            "operations": [
+                {"name": "mcp_tool_call", "summary": "Invoke a live tool exposed by a connected MCP server", "params": []},
+            ],
+        }
+        state_event = {
+            "type": "MODULE_STATE",
+            "seq": next(self._seq),
+            "timestamp": now,
+            "owner": None,
+            "module": "mcp",
+            "state": "idle",
+            "active_calls": 0,
+            "total_calls": 0,
+        }
+        self._sticky[("MODULE_REGISTERED", None, "mcp")] = reg_event
+        self._sticky[("MODULE_STATE", None, "mcp")] = state_event
+
     def subscribe(self, owner: Optional[str] = None) -> asyncio.Queue:
         self._loop = asyncio.get_running_loop()
+        self.ensure_mcp_module()
         queue: asyncio.Queue = asyncio.Queue(maxsize=5_000)
         snapshot = [
             event for event in sorted([*self._sticky.values(), *self._recent], key=lambda e: e["seq"])
@@ -240,10 +272,21 @@ class TelemetryPlugin(BasePlugin):
         self._parent_hint: dict[str, str] = {}
         self._tool_started: dict[str, float] = {}
         self._streamed: set[tuple[str, str]] = set()
+        self._mcp_calls: dict[str, tuple[str, str]] = {}
+        self._mcp_active: int = 0
+        self._mcp_total: int = 0
+
+    @staticmethod
+    def _is_mcp_tool(tool: Any) -> bool:
+        name = str(getattr(tool, "name", "") or "")
+        if name.startswith("mcp_"):
+            return True
+        return type(tool).__name__ in ("McpTool", "MCPTool")
 
     # --- runs -------------------------------------------------------------------------------
     async def before_run_callback(self, *, invocation_context: Any) -> None:
         hub._loop = asyncio.get_running_loop()
+        hub.ensure_mcp_module()
         try:
             from .execution_manager import manager
             sid = getattr(invocation_context, "session_id", None) or getattr(getattr(invocation_context, "session", None), "id", None)
@@ -451,6 +494,28 @@ class TelemetryPlugin(BasePlugin):
         hub.emit("AGENT_STATE_CHANGE", id=agent_id, state="tool_execution", detail=tool.name)
         hub.emit("TOOL_CALL_START", id=agent_id, call_id=call_id, tool_name=tool.name, payload=_jsonable(tool_args),
                  team=_team(tool_context))
+        if self._is_mcp_tool(tool):
+            hub.ensure_mcp_module()
+            self._mcp_calls[call_id] = (tool.name, agent_id)
+            self._mcp_active += 1
+            self._mcp_total += 1
+            hub.emit(
+                "MODULE_STATE",
+                module="mcp",
+                state="busy",
+                active_calls=self._mcp_active,
+                total_calls=self._mcp_total,
+                detail=tool.name,
+            )
+            hub.emit(
+                "MODULE_CALL_START",
+                call_id=f"mcp:{call_id}",
+                module="mcp",
+                operation=tool.name,
+                agent_id=agent_id,
+                payload=_jsonable(tool_args),
+                team=_team(tool_context),
+            )
         if isinstance(tool, AgentTool):
             child = tool.agent.name
             self._parent_hint[child] = agent_id
@@ -479,6 +544,7 @@ class TelemetryPlugin(BasePlugin):
         actions = getattr(tool_context, "actions", None)
         state_delta = dict(getattr(actions, "state_delta", None) or {})
         status = "error" if error or (isinstance(result, dict) and result.get("status") == "error") else "success"
+        duration_ms = round((time.perf_counter() - started) * 1000, 1) if started else None
         hub.emit(
             "TOOL_CALL_END",
             id=agent_id,
@@ -488,8 +554,32 @@ class TelemetryPlugin(BasePlugin):
             result=_jsonable(result),
             status=status,
             state_delta=_jsonable(state_delta),
-            duration_ms=round((time.perf_counter() - started) * 1000, 1) if started else None,
+            duration_ms=duration_ms,
         )
+        mcp_info = self._mcp_calls.pop(call_id, None)
+        if mcp_info is not None:
+            mcp_op, mcp_agent = mcp_info
+            self._mcp_active = max(0, self._mcp_active - 1)
+            mod_status = "error" if status == "error" else "ok"
+            hub.emit(
+                "MODULE_CALL_END",
+                call_id=f"mcp:{call_id}",
+                module="mcp",
+                operation=mcp_op,
+                agent_id=mcp_agent,
+                status=mod_status,
+                duration_ms=duration_ms or 0.0,
+                summary=f"{mcp_op} ({mod_status})",
+                result=_jsonable(result),
+                error=str(error)[:400] if error else None,
+            )
+            hub.emit(
+                "MODULE_STATE",
+                module="mcp",
+                state="busy" if self._mcp_active > 0 else ("error" if mod_status == "error" else "idle"),
+                active_calls=self._mcp_active,
+                total_calls=self._mcp_total,
+            )
         if error:
             hub.emit("AGENT_STATE_CHANGE", id=agent_id, state="error", detail=str(error)[:500])
         else:

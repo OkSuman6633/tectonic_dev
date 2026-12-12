@@ -4,6 +4,9 @@ substitutions:
   _SERVICE_NAME: 'tectonic'
   _STATE_BUCKET: ''
   _APIFY_SECRET: ''
+  _ANTHROPIC_SECRET: ''
+  _SMTP_USER_SECRET: ''
+  _SMTP_PASS_SECRET: ''
 
 steps:
   # Step 1: Build the Docker image
@@ -40,6 +43,34 @@ steps:
         elif gcloud secrets describe apify-token >/dev/null 2>&1; then
           SECRETS="$${SECRETS},APIFY_TOKEN=apify-token:latest"
         fi
+        if [ -n "${_ANTHROPIC_SECRET}" ]; then
+          SECRETS="$${SECRETS},${_ANTHROPIC_SECRET}"
+        elif gcloud secrets describe anthropic-api-key >/dev/null 2>&1; then
+          SECRETS="$${SECRETS},ANTHROPIC_API_KEY=anthropic-api-key:latest"
+        fi
+        if [ -n "${_SMTP_USER_SECRET}" ]; then
+          SECRETS="$${SECRETS},${_SMTP_USER_SECRET}"
+        elif gcloud secrets describe tectonic-smtp-user >/dev/null 2>&1; then
+          SECRETS="$${SECRETS},TECTONIC_SMTP_USER=tectonic-smtp-user:latest"
+        fi
+        if [ -n "${_SMTP_PASS_SECRET}" ]; then
+          SECRETS="$${SECRETS},${_SMTP_PASS_SECRET}"
+        elif gcloud secrets describe tectonic-smtp-app-password >/dev/null 2>&1; then
+          SECRETS="$${SECRETS},TECTONIC_SMTP_APP_PASSWORD=tectonic-smtp-app-password:latest"
+        fi
+        for pair in \
+          "RAZORPAY_KEY_ID:razorpay-key-id" \
+          "RAZORPAY_KEY_SECRET:razorpay-key-secret" \
+          "RAZORPAY_WEBHOOK_SECRET:razorpay-webhook-secret" \
+          "STRIPE_SECRET_KEY:stripe-secret-key" \
+          "STRIPE_PUBLISHABLE_KEY:stripe-publishable-key" \
+          "STRIPE_WEBHOOK_SECRET:stripe-webhook-secret"; do
+          ENV_KEY="$${pair%%:*}"
+          SEC_NAME="$${pair#*:}"
+          if gcloud secrets describe "$${SEC_NAME}" >/dev/null 2>&1; then
+            SECRETS="$${SECRETS},$${ENV_KEY}=$${SEC_NAME}:latest"
+          fi
+        done
         gcloud run deploy "${_SERVICE_NAME}" \
           --image "gcr.io/$PROJECT_ID/tectonic:latest" \
           --region "${_REGION}" \
@@ -51,7 +82,7 @@ steps:
           --timeout 3600 \
           --port 8080 \
           --set-secrets "$${SECRETS}" \
-          --set-env-vars "GEMINI_MODEL=gemini-3.6-flash,ADK_SUPPRESS_GEMINI_LITELLM_WARNINGS=true,BUILDER_MODEL=gemini-3.6-flash,TECTONIC_DATA_DIR=/app/data,TECTONIC_GCS_BUCKET=$${STATE_BUCKET}"
+          --set-env-vars "GEMINI_MODEL=gemini-4-hydrogen,BUILDER_MODEL=gemini-4-hydrogen,MODEL_NAME=gemini-4-hydrogen,TECTONIC_DEFAULT_MODEL=gemini-4-hydrogen,TECTONIC_DYNAMIC_ROUTING=on,TECTONIC_ROUTER_MODEL=gemini-3.5-flash-lite,TECTONIC_EMAIL_OTP_REQUIRED=on,TECTONIC_BILLING_MODE=demo,ADK_SUPPRESS_GEMINI_LITELLM_WARNINGS=true,TECTONIC_DATA_DIR=/app/data,TECTONIC_GCS_BUCKET=$${STATE_BUCKET}"
 
 options:
   logging: CLOUD_LOGGING_ONLY
