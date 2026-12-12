@@ -360,6 +360,28 @@ def init_db() -> None:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_api_usage_key_created ON api_usage_logs(key_id, created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_api_usage_user_created ON api_usage_logs(user_id, created_at DESC);")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS agent_runs (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL DEFAULT 'local',
+                    target TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'agent',
+                    session_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    input_preview TEXT NOT NULL DEFAULT '',
+                    reply TEXT,
+                    trace_json TEXT NOT NULL DEFAULT '[]',
+                    images_json TEXT NOT NULL DEFAULT '[]',
+                    error TEXT,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    started_at REAL,
+                    finished_at REAL
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_user_created ON agent_runs(user_id, created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_users_org_created ON users(org_id, created_at ASC);")
             conn.execute(
                 """
@@ -2518,3 +2540,174 @@ class McpServerRepository:
             _cloud_sync(immediate=True)
             return True
         return False
+
+
+# --- RunRepository --------------------------------------------------------------------------------
+class RunRepository:
+    """Tracks synchronous and asynchronous agent/workflow execution runs for SDK monitoring."""
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["trace"] = _loads_json(d.pop("trace_json", "[]"), [])
+        d["images"] = _loads_json(d.pop("images_json", "[]"), [])
+        d["run_id"] = d["id"]
+        return d
+
+    @staticmethod
+    def create(
+        *,
+        run_id: str,
+        user_id: str,
+        target: str,
+        kind: str = "agent",
+        session_id: str | None = None,
+        status: str = "queued",
+        input_preview: str = "",
+    ) -> dict[str, Any]:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        started_at = now if status == "running" else None
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO agent_runs (
+                        id, user_id, target, kind, session_id, status, input_preview,
+                        created_at, started_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (run_id, user_id, target, kind, session_id, status, input_preview[:240], now, started_at),
+                )
+        row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise RuntimeError(f"Failed to create run {run_id}")
+        _cloud_sync(immediate=False)
+        return RunRepository._row_to_dict(row)
+
+    @staticmethod
+    def mark_running(run_id: str) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    "UPDATE agent_runs SET status = 'running', started_at = COALESCE(started_at, ?) WHERE id = ? AND status = 'queued'",
+                    (now, run_id),
+                )
+        row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        return RunRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def mark_completed(
+        run_id: str,
+        *,
+        reply: str | None,
+        trace: list[dict[str, Any]] | None,
+        images: list[dict[str, Any]] | None,
+        duration_ms: int,
+        session_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE agent_runs
+                    SET status = 'completed',
+                        reply = ?,
+                        trace_json = ?,
+                        images_json = ?,
+                        duration_ms = ?,
+                        session_id = COALESCE(?, session_id),
+                        finished_at = ?
+                    WHERE id = ? AND status != 'cancelled'
+                    """,
+                    (
+                        reply,
+                        json.dumps(trace or [], default=str),
+                        json.dumps(images or [], default=str),
+                        int(duration_ms),
+                        session_id,
+                        now,
+                        run_id,
+                    ),
+                )
+        row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        _cloud_sync(immediate=False)
+        return RunRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def mark_failed(run_id: str, *, error: str, duration_ms: int = 0) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE agent_runs
+                    SET status = 'failed', error = ?, duration_ms = ?, finished_at = ?
+                    WHERE id = ? AND status != 'cancelled'
+                    """,
+                    (str(error)[:2000], int(duration_ms), now, run_id),
+                )
+        row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        _cloud_sync(immediate=False)
+        return RunRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def mark_cancelled(run_id: str, *, duration_ms: int = 0) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        now = time.time()
+        with _db_lock:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE agent_runs
+                    SET status = 'cancelled', duration_ms = ?, finished_at = COALESCE(finished_at, ?)
+                    WHERE id = ? AND status IN ('queued', 'running')
+                    """,
+                    (int(duration_ms), now, run_id),
+                )
+        row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        _cloud_sync(immediate=False)
+        return RunRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def get(user_id: str, run_id: str) -> dict[str, Any] | None:
+        init_db()
+        conn = get_connection()
+        row = conn.execute("SELECT * FROM agent_runs WHERE id = ? AND user_id = ?", (run_id, user_id)).fetchone()
+        return RunRepository._row_to_dict(row) if row else None
+
+    @staticmethod
+    def list_by_user(
+        user_id: str,
+        *,
+        status: str | None = None,
+        target: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        init_db()
+        conn = get_connection()
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if status:
+            clauses.append("status = ?")
+            params.append(status.strip().lower())
+        if target:
+            clauses.append("target = ?")
+            params.append(target.strip())
+        where = "WHERE " + " AND ".join(clauses)
+        rows = conn.execute(
+            f"SELECT * FROM agent_runs {where} ORDER BY created_at DESC LIMIT ?",
+            [*params, max(1, min(200, int(limit)))],
+        ).fetchall()
+        return [RunRepository._row_to_dict(r) for r in rows]

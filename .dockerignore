@@ -52,3 +52,6 @@ data/
 
 # Production server files to exclude
 server_production.py
+
+# Separate client SDK package (not part of the backend container)
+tectonic-sdk/

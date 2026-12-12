@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   BookOpen,
+  BookText,
   Building2,
   Check,
   Code2,
@@ -11,6 +12,8 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
   RefreshCw,
@@ -26,9 +29,10 @@ import { api } from '../../services/api';
 import { getUser } from '../../services/auth';
 import { useIsLightTheme } from '../../hooks/useIsLightTheme';
 import type { ApiKeyRecord, ApiUsageSummary } from '../../types/agent';
+import { SdkDocsSection } from './SdkDocsSection';
 
-type Tab = 'keys' | 'enterprise' | 'docs' | 'usage';
-type SnippetLang = 'openai_py' | 'curl' | 'python' | 'node' | 'headers';
+type Tab = 'keys' | 'enterprise' | 'sdk' | 'docs' | 'usage';
+type SnippetLang = 'tectonic_sdk' | 'openai_py' | 'curl' | 'python' | 'node' | 'headers';
 
 function fmtTime(epoch: number | null | undefined): string {
   if (!epoch) return 'Never';
@@ -45,6 +49,7 @@ export const ApiKeysModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   const signedIn = getUser();
 
   const [tab, setTab] = useState<Tab>('keys');
+  const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
   const [enterpriseKeys, setEnterpriseKeys] = useState<ApiKeyRecord[]>([]);
@@ -70,7 +75,7 @@ export const ApiKeysModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
     status: 'idle',
   });
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [snippetLang, setSnippetLang] = useState<SnippetLang>('openai_py');
+  const [snippetLang, setSnippetLang] = useState<SnippetLang>('tectonic_sdk');
 
   // Rename / Rotate / Revoke confirmation state
   const [renameTarget, setRenameTarget] = useState<ApiKeyRecord | null>(null);
@@ -79,7 +84,12 @@ export const ApiKeysModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   const [rotateGrace, setRotateGrace] = useState('0');
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-tectonic-host';
+  const rawOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://your-tectonic-host';
+  // Vite dev server (:5173) only hosts the frontend UI; external SDKs and scripts must target the backend (:8000).
+  const origin =
+    typeof window !== 'undefined' && window.location.port === '5173'
+      ? `${window.location.protocol}//${window.location.hostname === 'localhost' ? '127.0.0.1' : window.location.hostname}:8000`
+      : rawOrigin;
 
   const loadAll = useCallback(async (overrideUsageScope?: 'personal' | 'enterprise') => {
     setLoading(true);
@@ -285,6 +295,32 @@ export const ApiKeysModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   const demoKey = revealedKey?.secret ?? 'tec_live_YOUR_API_KEY';
 
   const snippets: Record<SnippetLang, { label: string; code: string }> = {
+    tectonic_sdk: {
+      label: 'Tectonic Python SDK',
+      code: `# pip install tectonic-sdk
+from tectonic import Tectonic
+
+client = Tectonic(
+    api_key="${demoKey}",
+    base_url="${origin}",
+)
+
+# List agents & run any agent synchronously
+agents = client.agents.list()
+result = client.agents.run(
+    "social_media_content_ideation",
+    "Build 5 Reel ideas for an eco coffee brand",
+)
+print(result.reply)
+
+# Launch a tracked run and wait for completion
+run = client.runs.create(
+    "social_media_content_ideation",
+    "Draft a Q3 launch campaign calendar",
+    wait=True,
+)
+print(run.status, run.reply)`,
+    },
     openai_py: {
       label: 'OpenAI Python SDK',
       code: `from openai import OpenAI
@@ -365,17 +401,30 @@ x-goog-api-key: ${demoKey}`,
     ...(isAdmin
       ? [{ id: 'enterprise' as const, label: `${rbacRole === 'super_admin' ? 'All Enterprise Keys' : 'Org Keys'} (${enterpriseKeys.length})`, icon: Building2 }]
       : []),
-    { id: 'docs', label: 'SDK Quickstart', icon: Code2 },
+    { id: 'sdk', label: 'Python SDK Docs', icon: BookText },
+    { id: 'docs', label: 'Quickstart Snippets', icon: Code2 },
     { id: 'usage', label: 'Usage & Audit Logs', icon: Activity },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-studio-border bg-studio-card shadow-2xl">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-150 ${
+        isLight ? 'bg-slate-950/45' : 'bg-black/70'
+      }`}
+    >
+      <div
+        className={`flex flex-col overflow-hidden rounded-2xl border border-studio-border bg-studio-card shadow-2xl transition-all ${
+          expanded ? 'h-[94vh] w-full max-w-[96vw]' : 'max-h-[92vh] w-full max-w-6xl'
+        }`}
+      >
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-studio-border px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+            <div
+              className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+                isLight ? 'bg-sky-100 text-sky-700' : 'bg-sky-500/15 text-sky-400'
+              }`}
+            >
               <KeyRound className="h-5 w-5" />
             </div>
             <div>
@@ -401,8 +450,16 @@ x-goog-api-key: ${demoKey}`,
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setExpanded((prev) => !prev)}
+              className="flex items-center gap-1.5 rounded-lg border border-studio-border px-2.5 py-1.5 text-xs font-medium text-[var(--studio-text-secondary)] hover:bg-white/5 hover:text-[var(--studio-text)]"
+              title={expanded ? 'Compact view' : 'Expand documentation view'}
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              {expanded ? 'Compact' : 'Wide View'}
+            </button>
             <a
-              href="/v1/docs"
+              href={`${origin}/v1/docs`}
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-1.5 rounded-lg border border-studio-border px-2.5 py-1.5 text-xs font-medium text-sky-400 hover:bg-white/5"
@@ -430,7 +487,9 @@ x-goog-api-key: ${demoKey}`,
                 onClick={() => setTab(id)}
                 className={`flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors ${
                   tab === id
-                    ? 'border-sky-400 text-sky-400'
+                    ? isLight
+                      ? 'border-sky-600 text-sky-700 font-semibold'
+                      : 'border-sky-400 text-sky-400'
                     : 'border-transparent text-[var(--studio-text-secondary)] hover:text-[var(--studio-text)]'
                 }`}
               >
@@ -454,7 +513,9 @@ x-goog-api-key: ${demoKey}`,
                 setShowCreate(true);
                 setError(null);
               }}
-              className="flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                isLight ? 'bg-sky-600 text-white hover:bg-sky-700' : 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+              }`}
             >
               <Plus className="h-3.5 w-3.5" />
               New API Key
@@ -512,39 +573,59 @@ x-goog-api-key: ${demoKey}`,
 
           {/* One-Time Key Reveal + Live Verification */}
           {revealedKey && (
-            <div className="space-y-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4">
+            <div
+              className={`space-y-3 rounded-xl border p-4 ${
+                isLight ? 'border-emerald-300 bg-emerald-50' : 'border-emerald-500/40 bg-emerald-500/10'
+              }`}
+            >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+                  <div className={`flex items-center gap-2 text-sm font-semibold ${isLight ? 'text-emerald-900' : 'text-emerald-300'}`}>
                     <ShieldCheck className="h-4 w-4" />
                     Secret key ready: {revealedKey.record.name}
                   </div>
-                  <p className="mt-0.5 text-xs text-emerald-200/80">
+                  <p className={`mt-0.5 text-xs ${isLight ? 'text-emerald-800' : 'text-emerald-200/80'}`}>
                     Copy and store this key now. For security, it will never be shown in full again.
                   </p>
                 </div>
                 <button
                   onClick={() => setRevealedKey(null)}
-                  className="rounded p-1 text-emerald-200 hover:bg-emerald-500/20"
+                  className={`rounded p-1 ${
+                    isLight ? 'text-emerald-800 hover:bg-emerald-200/60' : 'text-emerald-200 hover:bg-emerald-500/20'
+                  }`}
                   title="Dismiss"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <code className="min-w-[240px] flex-1 overflow-x-auto rounded-lg border border-emerald-500/30 bg-black/40 px-3 py-2 font-mono text-xs text-emerald-200">
+                <code
+                  className={`min-w-[240px] flex-1 overflow-x-auto rounded-lg border px-3 py-2 font-mono text-xs ${
+                    isLight
+                      ? 'border-emerald-300 bg-white text-emerald-950'
+                      : 'border-emerald-500/30 bg-black/40 text-emerald-200'
+                  }`}
+                >
                   {revealedKey.secret}
                 </code>
                 <button
                   onClick={() => copyText(revealedKey.secret, 'revealed')}
-                  className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${
+                    isLight
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                  }`}
                 >
                   {copiedId === 'revealed' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   {copiedId === 'revealed' ? 'Copied Secret' : 'Copy Secret'}
                 </button>
                 <button
                   onClick={() => copyText(`TECTONIC_API_KEY=${revealedKey.secret}`, 'env_line')}
-                  className="flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-black/25 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-black/40"
+                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+                    isLight
+                      ? 'border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
+                      : 'border-emerald-400/40 bg-black/25 text-emerald-200 hover:bg-black/40'
+                  }`}
                 >
                   {copiedId === 'env_line' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   {copiedId === 'env_line' ? 'Copied .env' : 'Copy .env'}
@@ -552,7 +633,11 @@ x-goog-api-key: ${demoKey}`,
                 <button
                   onClick={handleVerifyKey}
                   disabled={verifyState.status === 'checking'}
-                  className="flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-xs font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-50 ${
+                    isLight
+                      ? 'border-sky-300 bg-white text-sky-800 hover:bg-sky-100'
+                      : 'border-sky-400/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                  }`}
                 >
                   {verifyState.status === 'checking' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -576,14 +661,23 @@ x-goog-api-key: ${demoKey}`,
 
           {/* Effortless 1-Step Create Key Form */}
           {showCreate && tab === 'keys' && (
-            <form onSubmit={handleCreate} className="space-y-3 rounded-xl border border-sky-500/30 bg-white/[0.03] p-5">
+            <form
+              onSubmit={handleCreate}
+              className={`space-y-3 rounded-xl border p-5 ${
+                isLight ? 'border-sky-300 bg-slate-50' : 'border-sky-500/30 bg-white/[0.03]'
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--studio-text)]">
                   <Sparkles className="h-4 w-4 text-sky-400" />
                   Create API Key
                   {signedIn && <span className="text-xs font-normal text-slate-400">as {signedIn.username}</span>}
                 </h3>
-                <button type="button" onClick={() => setShowCreate(false)} className="text-xs text-slate-400 hover:text-white">
+                <button
+                  type="button"
+                  onClick={() => setShowCreate(false)}
+                  className={`text-xs ${isLight ? 'text-slate-600 hover:text-slate-950' : 'text-slate-400 hover:text-white'}`}
+                >
                   Cancel
                 </button>
               </div>
@@ -600,7 +694,9 @@ x-goog-api-key: ${demoKey}`,
                 <button
                   disabled={submitting || !keyName.trim()}
                   type="submit"
-                  className="flex shrink-0 items-center justify-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                  className={`flex shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50 ${
+                    isLight ? 'bg-sky-600 text-white hover:bg-sky-700' : 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+                  }`}
                 >
                   {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
                   Generate API Key
@@ -654,7 +750,12 @@ x-goog-api-key: ${demoKey}`,
 
           {/* Inline Rename Form */}
           {renameTarget && (
-            <form onSubmit={handleSaveRename} className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3.5">
+            <form
+              onSubmit={handleSaveRename}
+              className={`flex flex-wrap items-center gap-2 rounded-xl border p-3.5 ${
+                isLight ? 'border-indigo-300 bg-indigo-50' : 'border-indigo-500/40 bg-indigo-500/10'
+              }`}
+            >
               <span className="text-xs font-semibold text-indigo-300">Rename key:</span>
               <input
                 required
@@ -662,7 +763,13 @@ x-goog-api-key: ${demoKey}`,
                 onChange={(e) => setRenameValue(e.target.value)}
                 className={`${inputClass} max-w-xs`}
               />
-              <button type="submit" disabled={submitting} className="rounded-lg bg-indigo-400 px-3 py-1.5 text-xs font-semibold text-slate-950">
+              <button
+                type="submit"
+                disabled={submitting}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                  isLight ? 'bg-indigo-600 text-white hover:bg-indigo-700' : 'bg-indigo-400 text-slate-950'
+                }`}
+              >
                 Save
               </button>
               <button type="button" onClick={() => setRenameTarget(null)} className="text-xs text-slate-300 hover:underline">
@@ -679,7 +786,11 @@ x-goog-api-key: ${demoKey}`,
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading API keys...
                 </div>
               ) : keys.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-white/15 p-8 text-center">
+                <div
+                  className={`rounded-xl border border-dashed p-8 text-center ${
+                    isLight ? 'border-slate-300 bg-slate-50/70' : 'border-white/15'
+                  }`}
+                >
                   <KeyRound className="mx-auto mb-2 h-7 w-7 text-sky-400" />
                   <div className="text-sm font-medium text-[var(--studio-text)]">No API keys created yet</div>
                   <p className="mt-1 text-xs text-[var(--studio-text-secondary)]">
@@ -737,7 +848,11 @@ x-goog-api-key: ${demoKey}`,
                                     setRenameTarget(k);
                                     setRenameValue(k.name);
                                   }}
-                                  className="rounded p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                                  className={`rounded p-1.5 ${
+                                    isLight
+                                      ? 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                                      : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                                  }`}
                                   title="Rename Key"
                                 >
                                   <Pencil className="h-3.5 w-3.5" />
@@ -798,7 +913,11 @@ x-goog-api-key: ${demoKey}`,
                   <button
                     type="button"
                     onClick={exportEnterpriseCsv}
-                    className="flex items-center gap-1.5 rounded-lg border border-studio-border bg-white/[0.04] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10"
+                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+                      isLight
+                        ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-studio-border bg-white/[0.04] text-slate-200 hover:bg-white/10'
+                    }`}
                   >
                     <Download className="h-3.5 w-3.5 text-emerald-400" />
                     Export CSV
@@ -807,7 +926,11 @@ x-goog-api-key: ${demoKey}`,
               </div>
 
               {filteredEnterpriseKeys.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-white/15 p-8 text-center text-xs text-slate-400">
+                <div
+                  className={`rounded-xl border border-dashed p-8 text-center text-xs ${
+                    isLight ? 'border-slate-300 bg-slate-50/70 text-slate-600' : 'border-white/15 text-slate-400'
+                  }`}
+                >
                   No matching enterprise API keys found.
                 </div>
               ) : (
@@ -898,6 +1021,9 @@ x-goog-api-key: ${demoKey}`,
             </div>
           )}
 
+          {/* TAB 3: Full Tectonic Python SDK Documentation */}
+          {tab === 'sdk' && <SdkDocsSection origin={origin} demoKey={demoKey} />}
+
           {/* TAB 3: SDK & Quickstart Docs */}
           {tab === 'docs' && (
             <div className="space-y-4">
@@ -907,10 +1033,14 @@ x-goog-api-key: ${demoKey}`,
                     <button
                       key={id}
                       onClick={() => setSnippetLang(id)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                         snippetLang === id
-                          ? 'border border-sky-400/50 bg-sky-500/20 text-sky-300'
-                          : 'bg-white/5 text-slate-400 hover:text-white'
+                          ? isLight
+                            ? 'border-sky-300 bg-sky-100 text-sky-900 font-semibold'
+                            : 'border-sky-400/50 bg-sky-500/20 text-sky-300'
+                          : isLight
+                          ? 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 hover:text-slate-950'
+                          : 'border-transparent bg-white/5 text-slate-400 hover:text-white'
                       }`}
                     >
                       {snippets[id].label}
@@ -919,38 +1049,110 @@ x-goog-api-key: ${demoKey}`,
                 </div>
                 <button
                   onClick={() => copyText(snippets[snippetLang].code, 'snippet')}
-                  className="flex items-center gap-1.5 rounded-lg border border-studio-border px-3 py-1.5 text-xs text-slate-300 hover:bg-white/5"
+                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    isLight
+                      ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                      : 'border-studio-border text-slate-300 hover:bg-white/5'
+                  }`}
                 >
-                  {copiedId === 'snippet' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedId === 'snippet' ? (
+                    <Check className={`h-3.5 w-3.5 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`} />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
                   {copiedId === 'snippet' ? 'Copied' : 'Copy Snippet'}
                 </button>
               </div>
 
-              <pre className="overflow-x-auto rounded-xl border border-studio-border bg-black/50 p-4 font-mono text-xs leading-relaxed text-slate-200">
+              <pre
+                className={`overflow-x-auto rounded-xl border p-4 font-mono text-xs leading-relaxed ${
+                  isLight
+                    ? 'border-slate-200 bg-white text-slate-900 shadow-sm'
+                    : 'border-studio-border bg-black/50 text-slate-200'
+                }`}
+              >
                 <code>{snippets[snippetLang].code}</code>
               </pre>
 
-              <div className="grid gap-3 text-xs md:grid-cols-3">
-                <div className="rounded-xl border border-studio-border bg-white/[0.02] p-3.5">
+              <div className="grid gap-3 text-xs md:grid-cols-2 lg:grid-cols-4">
+                <div
+                  className={`rounded-xl border p-3.5 ${
+                    isLight ? 'border-slate-200 bg-slate-50' : 'border-studio-border bg-white/[0.02]'
+                  }`}
+                >
                   <div className="mb-1 flex items-center gap-1.5 font-semibold text-sky-300">
                     <Shield className="h-3.5 w-3.5" /> Base URL &amp; OpenAI SDK
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    Point OpenAI SDKs to <code className="text-slate-200">{origin}/v1</code> with your{' '}
-                    <code className="text-slate-200">tec_live_...</code> key and any agent name as{' '}
-                    <code className="text-slate-200">model</code>.
+                    Point OpenAI SDKs to{' '}
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      {origin}/v1
+                    </code>{' '}
+                    with your{' '}
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      tec_live_...
+                    </code>{' '}
+                    key and any agent name as{' '}
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      model
+                    </code>
+                    .
                   </p>
                 </div>
-                <div className="rounded-xl border border-studio-border bg-white/[0.02] p-3.5">
+                <div
+                  className={`rounded-xl border p-3.5 ${
+                    isLight ? 'border-slate-200 bg-slate-50' : 'border-studio-border bg-white/[0.02]'
+                  }`}
+                >
                   <div className="mb-1 font-semibold text-indigo-300">Full Capability Endpoints</div>
                   <p className="text-[11px] text-slate-400">
-                    Every agent (<code className="text-slate-200">/v1/agents/*</code>), Builder (
-                    <code className="text-slate-200">/v1/agents/build</code>), module (
-                    <code className="text-slate-200">/v1/modules/*</code>), connector, image, &amp; conversation route accepts API keys.
+                    Every agent (
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      /v1/agents/*
+                    </code>
+                    ), Builder (
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      /v1/agents/build
+                    </code>
+                    ), module (
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      /v1/modules/*
+                    </code>
+                    ), connector, image, &amp; conversation route accepts API keys.
                   </p>
                 </div>
-                <div className="rounded-xl border border-studio-border bg-white/[0.02] p-3.5">
-                  <div className="mb-1 font-semibold text-emerald-300">Organization Policy Inherited</div>
+                <div
+                  className={`rounded-xl border p-3.5 ${
+                    isLight ? 'border-slate-200 bg-slate-50' : 'border-studio-border bg-white/[0.02]'
+                  }`}
+                >
+                  <div className="mb-1 font-semibold text-emerald-300">Rate &amp; Security Headers</div>
+                  <p className="text-[11px] text-slate-400">
+                    Every response returns{' '}
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      X-Request-Id
+                    </code>{' '}
+                    and{' '}
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      X-RateLimit-*
+                    </code>{' '}
+                    headers; exceeded limits return HTTP{' '}
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      429
+                    </code>{' '}
+                    +{' '}
+                    <code className={isLight ? 'rounded bg-slate-200/80 px-1 py-0.5 text-slate-900' : 'text-slate-200'}>
+                      Retry-After
+                    </code>
+                    .
+                  </p>
+                </div>
+                <div
+                  className={`rounded-xl border p-3.5 ${
+                    isLight ? 'border-slate-200 bg-slate-50' : 'border-studio-border bg-white/[0.02]'
+                  }`}
+                >
+                  <div className="mb-1 font-semibold text-amber-300">Organization Policy Inherited</div>
                   <p className="text-[11px] text-slate-400">
                     API calls inherit the key owner&apos;s organization model allowlist, smart router, and enforced communication tone automatically.
                   </p>
@@ -1005,7 +1207,11 @@ x-goog-api-key: ${demoKey}`,
               </div>
 
               {usage.recent.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-white/15 p-6 text-center text-xs text-slate-400">
+                <div
+                  className={`rounded-xl border border-dashed p-6 text-center text-xs ${
+                    isLight ? 'border-slate-300 bg-slate-50/70 text-slate-600' : 'border-white/15 text-slate-400'
+                  }`}
+                >
                   No API calls logged yet. Requests authenticated with a <code className="font-mono">tec_live_...</code> key appear here in real time.
                 </div>
               ) : (
