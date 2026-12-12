@@ -261,3 +261,128 @@ def test_adaptive_google_search_tool_behavior():
     asyncio.run(tool.process_llm_request(llm_request=req_claude))
     assert req_claude.config is None or not req_claude.config.tools
 
+
+def test_email_otp_registration_smtp_validation_and_verification(tmp_path, monkeypatch):
+    import re
+    import smtplib
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from agent_builder import db, email_otp, studio_api
+
+    monkeypatch.setenv("TECTONIC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TECTONIC_AUTH_SECRET", "otp-test-secret")
+    monkeypatch.setenv("TECTONIC_AUTH", "on")
+    monkeypatch.delenv("TECTONIC_EMAIL_OTP_REQUIRED", raising=False)
+    monkeypatch.setattr(auth, "_secret_cache", None)
+    db.close_connections()
+    db.init_db()
+
+    app = FastAPI()
+    studio_api.install(app)
+    client = TestClient(app)
+
+    # 1. Direct /auth/register bypass is blocked by default when OTP is required
+    direct_res = client.post(
+        "/auth/register",
+        json={"username": "bypass_user", "password": "Password123!", "email": "bypass@gmail.com"},
+    )
+    assert direct_res.status_code == 400
+    assert "otp" in direct_res.json()["detail"].lower()
+
+    # 2. Missing SMTP credentials must fail strictly (no demo fallback)
+    monkeypatch.delenv("TECTONIC_SMTP_USER", raising=False)
+    monkeypatch.delenv("TECTONIC_SMTP_APP_PASSWORD", raising=False)
+    monkeypatch.setattr(email_otp, "_check_domain_reachable", lambda d: d == "gmail.com")
+    no_cfg_res = client.post(
+        "/auth/register/request-otp",
+        json={"username": "otp_builder", "password": "Password123!", "email": "otp_builder@gmail.com"},
+    )
+    assert no_cfg_res.status_code == 400
+    assert "not configured" in no_cfg_res.json()["detail"].lower()
+
+    # 3. Configure Gmail App Password SMTP (space-separated format stripped cleanly)
+    monkeypatch.setenv("TECTONIC_SMTP_USER", "tectonic.service@gmail.com")
+    monkeypatch.setenv("TECTONIC_SMTP_APP_PASSWORD", "abcd efgh ijkl mnop")
+    cfg = email_otp.smtp_config()
+    assert cfg["password"] == "abcdefghijklmnop"
+
+    # Unreachable/invalid domain rejected immediately before SMTP
+    bad_domain = client.post(
+        "/auth/register/request-otp",
+        json={"username": "otp_builder", "password": "Password123!", "email": "user@fake-nonexistent.invalid"},
+    )
+    assert bad_domain.status_code == 400
+    assert "invalid email" in bad_domain.json()["detail"].lower()
+
+    # SMTP refusal on delivery fails cleanly without creating account
+    def refuse_smtp(msg, cfg):
+        raise smtplib.SMTPRecipientsRefused({msg["To"]: (550, b"5.1.1 User unknown")})
+
+    monkeypatch.setattr(email_otp, "_send_via_smtp", refuse_smtp)
+    refused_res = client.post(
+        "/auth/register/request-otp",
+        json={"username": "otp_builder", "password": "Password123!", "email": "unknown@gmail.com"},
+    )
+    assert refused_res.status_code == 400
+    assert "invalid email" in refused_res.json()["detail"].lower()
+    assert db.UserRepository.get_by_email("unknown@gmail.com") is None
+
+    # 4. Successful OTP send captures email, creates verified account ONLY after OTP check
+    sent_messages = []
+
+    def capture_smtp(msg, cfg):
+        sent_messages.append((msg, cfg))
+
+    monkeypatch.setattr(email_otp, "_send_via_smtp", capture_smtp)
+    req_res = client.post(
+        "/auth/register/request-otp",
+        json={"username": "verified_user", "password": "Password123!", "email": "Verified@Gmail.com"},
+    )
+    assert req_res.status_code == 200
+    req_body = req_res.json()
+    assert req_body["status"] == "otp_sent"
+    assert req_body["email"] == "verified@gmail.com"
+    assert "otp" not in req_body  # Never expose OTP in HTTP response
+    assert len(sent_messages) == 1
+    assert sent_messages[0][1]["user"] == "tectonic.service@gmail.com"
+    assert sent_messages[0][1]["password"] == "abcdefghijklmnop"
+
+    # User does NOT exist yet before verifying OTP
+    assert db.UserRepository.get_by_username("verified_user") is None
+
+    # Extract 6-digit OTP from email body
+    plain_text = sent_messages[0][0].get_body(preferencelist=("plain",)).get_content()
+    m = re.search(r"\b(\d{6})\b", plain_text)
+    assert m is not None
+    code = m.group(1)
+
+    # Resend immediately hits 30s cooldown
+    early_resend = client.post("/auth/register/resend-otp", json={"email": "verified@gmail.com"})
+    assert early_resend.status_code == 400
+    assert "wait" in early_resend.json()["detail"].lower()
+
+    # Wrong OTP increments attempts and stays uncreated
+    wrong_otp = "000000" if code != "000000" else "111111"
+    bad_verify = client.post(
+        "/auth/register/verify-otp",
+        json={"email": "verified@gmail.com", "otp": wrong_otp},
+    )
+    assert bad_verify.status_code == 400
+    assert "remaining" in bad_verify.json()["detail"].lower()
+    assert db.UserRepository.get_by_username("verified_user") is None
+
+    # Valid OTP activates verified user + 7-day Starter trial + JWT token
+    ok_verify = client.post(
+        "/auth/register/verify-otp",
+        json={"email": "verified@gmail.com", "otp": code},
+    )
+    assert ok_verify.status_code == 200
+    v_body = ok_verify.json()
+    assert v_body["user"]["username"] == "verified_user"
+    assert v_body["user"]["email"] == "verified@gmail.com"
+    assert v_body["user"]["email_verified"] is True
+    assert v_body["token"]
+    assert db.SubscriptionRepository.get_by_user_id(v_body["user"]["id"])["plan_id"] == "starter"
+    assert db.EmailVerificationRepository.get_by_email("verified@gmail.com") is None
+
+

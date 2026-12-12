@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react';
 import { RoundedBox } from '@react-three/drei';
 import type { Vec3 } from '../officeLayout';
 import { getContentMonitorTexture } from './textures';
+import { ReactiveScreen } from '../ActiveScreenHighlight';
 
 /**
  * Studio Near-Field Reference Monitor Speaker (tweeter + mid-woofer cones) flanking the editing desk.
@@ -185,20 +186,15 @@ export const ContentEditingDesk = memo(function ContentEditingDesk({
           <RoundedBox args={[m.w, 0.5, 0.038]} radius={0.012} smoothness={2} castShadow>
             <meshStandardMaterial color={isDark ? '#0F172A' : '#536B83'} roughness={0.26} metalness={isDark ? 0.84 : 0.68} />
           </RoundedBox>
-          <mesh position={[0, 0, 0.021]}>
-            <planeGeometry args={[m.w - 0.06, 0.44]} />
-            {m.tex ? (
-              <meshStandardMaterial
-                map={m.tex}
-                emissive="#FFFFFF"
-                emissiveMap={m.tex}
-                emissiveIntensity={isDark ? 0.96 : 0.84}
-                roughness={0.18}
-              />
-            ) : (
-              <meshStandardMaterial color={isDark ? '#061124' : '#263B52'} emissive="#00B8FF" emissiveIntensity={0.8} />
-            )}
-          </mesh>
+          <ReactiveScreen
+            moduleIds={['promptops', 'image_generation']}
+            size={[m.w - 0.06, 0.44]}
+            position={[0, 0, 0.021]}
+            texture={m.tex}
+            idleEmissiveIntensity={isDark ? 0.55 : 0.46}
+            fallbackColor={isDark ? '#061124' : '#263B52'}
+            fallbackEmissive="#00B8FF"
+          />
         </group>
       ))}
 

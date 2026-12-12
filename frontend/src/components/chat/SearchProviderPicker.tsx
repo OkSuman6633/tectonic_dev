@@ -55,7 +55,7 @@ export const SearchProviderPicker: React.FC = () => {
       </button>
 
       {open && (
-        <div className="absolute bottom-full left-0 z-50 mb-1 w-56 rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-studio-card p-1.5 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150">
+        <div className="absolute bottom-full right-0 sm:left-0 sm:right-auto z-50 mb-1.5 w-[min(230px,calc(100vw-24px))] rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-studio-card p-1.5 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150">
           <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wide text-slate-500">
             Web search provider
           </div>

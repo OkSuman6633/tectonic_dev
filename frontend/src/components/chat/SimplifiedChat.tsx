@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAgentStudioStore } from '../../store/useAgentStudioStore';
+import { useTelemetryStore } from '../../store/useTelemetryStore';
+import { cancelSimulation, startTourSimulation } from '../../services/telemetrySimulator';
 import { MarkdownContent } from './MarkdownContent';
 import { ChatbotAvatar } from './ArchitectChat';
 import { ConversationHistoryPanel } from './ConversationHistoryPanel';
@@ -57,35 +59,40 @@ const readHistoryOpen = (): boolean => {
   }
 };
 
-const PROMPT_SUGGESTIONS = [
+const LAUNCHPAD_CARDS = [
   {
-    title: 'Attendance Manager Agent',
-    desc: 'Logs employee check-ins, tracks shifts & generates daily reports with SQLite',
+    id: 'social-team',
+    badge: 'Pre-built · Ready now',
+    title: 'Run your pre-built Social Ideation Team',
+    desc: 'Competitor scout, trend analyst & content strategist already provisioned in your workspace.',
+    cta: 'Load @social_media_content_ideation',
     icon: Sparkles,
-    color: 'from-sky-500/20 to-blue-500/20 text-sky-400 border-sky-500/30',
-    prompt: 'Create an attendance manager agent that logs employee check-in and generates reports',
+    color: 'from-emerald-500/20 to-teal-500/20 text-emerald-500 dark:text-emerald-400 border-emerald-500/30',
   },
   {
-    title: 'Financial Expense Tracker',
-    desc: 'Analyzes receipts, enforces PII sanitization & alerts on budget variances',
-    icon: Zap,
-    color: 'from-amber-500/20 to-orange-500/20 text-amber-400 border-amber-500/30',
-    prompt: 'Build a personal finance expense tracker that enforces PII sanitization and daily spend limits',
-  },
-  {
-    title: 'Local Meeting Scheduler',
-    desc: 'Schedules calendar appointments, resolves conflicts & sends iCal invites',
-    icon: MessageSquare,
-    color: 'from-indigo-500/20 to-purple-500/20 text-indigo-400 border-indigo-500/30',
-    prompt: 'Create a local meeting scheduler agent with SQLite storage and iCal integration',
-  },
-  {
-    title: 'Multi-Agent Research Pipeline',
-    desc: 'Combines RAG search with vector memory for deep domain analysis',
+    id: 'build-goal',
+    badge: '7-Step Architect',
+    title: 'Build a new agent from a 1-line goal',
+    desc: 'Describe what you want in plain English—Tectonic designs cards, writes Python & verifies AST.',
+    cta: 'Start with 1-line goal',
     icon: Hammer,
-    color: 'from-emerald-500/20 to-teal-500/20 text-emerald-400 border-emerald-500/30',
-    prompt: 'Design a multi-agent RAG workflow with vector database search and summarizer agent',
+    color: 'from-sky-500/20 to-blue-500/20 text-sky-500 dark:text-sky-400 border-sky-500/30',
   },
+  {
+    id: 'live-tour',
+    badge: '15s Tour · Zero API cost',
+    title: 'Watch a 15-second live 3D simulation',
+    desc: 'See agents collaborate across Guardrails, Memory, Codegen & Visual Studio in real time.',
+    cta: 'Play 3D Office tour',
+    icon: Play,
+    color: 'from-violet-500/20 to-indigo-500/20 text-violet-500 dark:text-violet-400 border-violet-500/30',
+  },
+] as const;
+
+const QUICK_ONE_LINERS = [
+  'Create an attendance manager agent that logs employee check-ins with SQLite',
+  'Build an expense tracker that enforces PII sanitization and budget alerts',
+  'Design a multi-agent RAG research assistant with cited summaries',
 ];
 
 const CopyButton: React.FC<{ text: string }> = ({ text }) => {
@@ -132,6 +139,8 @@ export const SimplifiedChat: React.FC = () => {
   const [autopilot, setAutopilot] = useState(readAutopilot);
   const [historyOpen, setHistoryOpen] = useState(readHistoryOpen);
   const [isWide, setIsWide] = useState(true);
+  const isSimulating = useTelemetryStore((s) => s.isSimulating);
+  const agentDirectory = useAgentStudioStore((s) => s.agentDirectory);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -248,27 +257,42 @@ export const SimplifiedChat: React.FC = () => {
   const mentionQuery = inputVal.match(/^@([\w./-]*)$/)?.[1];
   const activeConversation = conversations.find((c) => c.id === activeConversationId);
 
+  const handleLaunchpadClick = (id: (typeof LAUNCHPAD_CARDS)[number]['id']) => {
+    if (id === 'social-team') {
+      const target =
+        agentDirectory.find((a) => a.id === 'social_media_content_ideation')?.id ?? 'social_media_content_ideation';
+      setChatTarget(target);
+      setInputVal('Analyze competitor Instagram & YouTube hooks for a SaaS launch and suggest 5 post ideas');
+      inputRef.current?.focus();
+      return;
+    }
+    if (id === 'build-goal') {
+      setChatTarget(null);
+      setInputVal('Build an invoice desk assistant with SQLite storage and VAT checks');
+      inputRef.current?.focus();
+      return;
+    }
+    if (id === 'live-tour') {
+      window.dispatchEvent(new CustomEvent('tectonic:open-office'));
+      if (isSimulating) cancelSimulation();
+      else void startTourSimulation();
+    }
+  };
+
   return (
     <div
       ref={rootRef}
       className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-[#eaf2ff] via-[#f4edff] to-[#dff3ff] dark:from-[#060913] dark:via-[#0b1121] dark:to-[#070b17] text-slate-900 dark:text-[var(--studio-text)] transition-colors"
     >
-      {/* Ambient iOS-style refractive glow layer */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl"
-      />
+      {/* Ambient iOS-style refractive glow layer (isolated at z-0) */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <div className="absolute -top-24 -left-20 h-72 w-72 rounded-full bg-sky-300/45 dark:bg-sky-500/15 blur-3xl" />
+        <div className="absolute top-1/3 -right-24 h-80 w-80 rounded-full bg-indigo-300/40 dark:bg-indigo-600/15 blur-3xl" />
+        <div className="absolute -bottom-24 left-1/4 h-72 w-72 rounded-full bg-cyan-200/50 dark:bg-cyan-500/10 blur-3xl" />
+      </div>
 
       {/* Top Conversation Bar */}
-      <div className="relative z-20 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/80 dark:border-white/10 bg-white/55 dark:bg-slate-900/50 px-3 backdrop-blur-xl">
+      <div className="relative z-20 flex h-9 sm:h-10 shrink-0 items-center justify-between gap-2 border-b border-white/80 dark:border-white/10 bg-white/55 dark:bg-slate-900/50 px-2.5 sm:px-3 backdrop-blur-xl">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -323,20 +347,20 @@ export const SimplifiedChat: React.FC = () => {
           </div>
         )}
 
-        <div className="relative flex flex-1 flex-col min-w-0 overflow-hidden">
+        <div className="relative flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
           {/* Main Conversation Stream */}
           <div
             ref={scrollRef}
-            className="flex-1 overflow-y-auto px-4 py-6 md:px-8 no-scrollbar scroll-smooth"
+            className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5 sm:px-4 sm:py-5 md:px-8 no-scrollbar scroll-smooth"
           >
-        <div className="mx-auto max-w-3xl space-y-6 pb-36">
+        <div className="mx-auto max-w-3xl space-y-4 sm:space-y-6 pb-4">
           <AnimatePresence mode="popLayout">
             {isWelcome ? (
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96 }}
-                className="flex flex-col items-center pt-8 md:pt-14 text-center"
+                className="flex flex-col items-center pt-2 sm:pt-8 md:pt-12 text-center"
               >
                 {/* Gemini-style Hero Header */}
                 <div className="relative mb-6">
@@ -346,44 +370,81 @@ export const SimplifiedChat: React.FC = () => {
                   </div>
                 </div>
 
-                <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-slate-900 dark:text-white mb-3">
+                <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-slate-900 dark:text-white mb-2.5">
                   Hello, Architect.
                 </h1>
-                <p className="text-base text-slate-600 dark:text-slate-400 max-w-md mx-auto leading-relaxed mb-10">
-                  What would you like to build today? Ask anything—Tectonic designs, tests, and deploys agents in real-time.
+                <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed mb-7">
+                  Pick a launchpad path below—run your pre-built team, design a new agent from one sentence, or watch the 3D office live.
                 </p>
 
-                {/* Prompt Cards Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full text-left">
-                  {PROMPT_SUGGESTIONS.map((item, idx) => (
-                    <motion.button
-                      key={idx}
-                      whileHover={{ scale: 1.015, y: -2 }}
-                      whileTap={{ scale: 0.985 }}
-                      onClick={() => {
-                        setInputVal(item.prompt);
-                        inputRef.current?.focus();
-                      }}
-                      className="group flex flex-col justify-between p-4 rounded-2xl bg-white/70 hover:bg-white/90 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] backdrop-blur-2xl backdrop-saturate-150 border border-white/85 dark:border-white/12 hover:border-sky-500/50 shadow-[0_6px_20px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.45)] transition-all text-left"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className={`p-2 rounded-xl bg-gradient-to-br border ${item.color} shrink-0`}>
-                          <item.icon className="w-4 h-4" />
-                        </div>
+                {/* 3-Card Launchpad */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 w-full text-left">
+                  {LAUNCHPAD_CARDS.map((card) => {
+                    const activeTour = card.id === 'live-tour' && isSimulating;
+                    return (
+                      <motion.button
+                        key={card.id}
+                        type="button"
+                        whileHover={{ scale: 1.015, y: -2 }}
+                        whileTap={{ scale: 0.985 }}
+                        onClick={() => handleLaunchpadClick(card.id)}
+                        className={`group flex flex-col justify-between p-4 rounded-2xl backdrop-blur-2xl backdrop-saturate-150 border shadow-[0_6px_20px_-8px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.45)] transition-all text-left ${
+                          activeTour
+                            ? 'bg-violet-500/15 dark:bg-violet-500/15 border-violet-500/50'
+                            : 'bg-white/75 hover:bg-white/95 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border-white/85 dark:border-white/12 hover:border-sky-500/50'
+                        }`}
+                      >
                         <div>
-                          <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200 group-hover:text-sky-600 dark:group-hover:text-sky-300 transition-colors">
-                            {item.title}
+                          <div className="flex items-center justify-between gap-2 mb-3">
+                            <div className={`p-2 rounded-xl bg-gradient-to-br border ${card.color} shrink-0`}>
+                              <card.icon className="w-4 h-4" />
+                            </div>
+                            <span className="rounded-full bg-slate-900/5 dark:bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                              {activeTour ? 'Playing now…' : card.badge}
+                            </span>
+                          </div>
+                          <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100 group-hover:text-sky-600 dark:group-hover:text-sky-300 transition-colors leading-snug">
+                            {card.title}
                           </h2>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
-                            {item.desc}
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                            {card.desc}
                           </p>
                         </div>
-                      </div>
-                      <div className="mt-3.5 flex items-center justify-end gap-1 text-[11px] font-medium text-sky-600 dark:text-sky-400 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <span>Use template</span>
-                        <CornerDownLeft className="w-3 h-3" />
-                      </div>
-                    </motion.button>
+
+                        <div className="mt-4 flex items-center justify-between gap-2 pt-2.5 border-t border-slate-900/5 dark:border-white/10">
+                          <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                            {activeTour ? 'Stop simulation' : card.cta}
+                          </span>
+                          <CornerDownLeft className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 transition-transform group-hover:translate-x-0.5" />
+                        </div>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                {/* Secondary quick actions: inspect pre-built team without spending LLM tokens or pick a 1-line starter */}
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openAgent('social_media_content_ideation', 'inspector')}
+                    className="rounded-full border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors"
+                  >
+                    Inspect Social Ideation Code
+                  </button>
+                  {QUICK_ONE_LINERS.map((prompt, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setChatTarget(null);
+                        setInputVal(prompt);
+                        inputRef.current?.focus();
+                      }}
+                      className="max-w-[260px] truncate rounded-full border border-slate-900/10 dark:border-white/12 bg-white/65 dark:bg-white/[0.05] hover:bg-white dark:hover:bg-white/10 px-3 py-1 text-[11px] text-slate-700 dark:text-slate-300 transition-colors"
+                      title={prompt}
+                    >
+                      “{prompt}”
+                    </button>
                   ))}
                 </div>
               </motion.div>
@@ -546,12 +607,12 @@ export const SimplifiedChat: React.FC = () => {
         </div>
       </div>
 
-      {/* Floating Bottom Section: Follow-ups + Glassmorphic Input Bar */}
-      <div className="absolute bottom-0 left-0 right-0 z-20 bg-gradient-to-t from-[#dff3ff] via-[#dff3ff]/95 dark:from-[#070b17] dark:via-[#070b17]/90 to-transparent pb-4 pt-6 px-4 md:px-8 pointer-events-none">
-        <div className="mx-auto max-w-3xl pointer-events-auto">
+      {/* Flow-Anchored Bottom Composer: never floats over or superimposes messages/cards */}
+      <div className="relative z-30 shrink-0 border-t border-white/80 dark:border-white/10 bg-gradient-to-t from-[#dff3ff]/95 via-[#dff3ff]/85 dark:from-[#070b17]/95 dark:via-[#070b17]/85 to-transparent px-2 py-2 sm:px-4 sm:py-3 md:px-8 backdrop-blur-xl">
+        <div className="mx-auto max-w-3xl">
           {/* Follow-up suggestions */}
           {!isWelcome && !isChatLoading && (
-            <div className="mb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+            <div className="mb-2 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
               <span className="text-[11px] font-mono uppercase font-semibold text-slate-600 dark:text-slate-400 shrink-0">Next:</span>
               {followUps(lastAssistant).map((f, i) => (
                 <button
@@ -567,9 +628,9 @@ export const SimplifiedChat: React.FC = () => {
             </div>
           )}
 
-          {/* Mention Suggestions Popup */}
+          {/* Mention Suggestions Popup (strictly relative to anchor above input box) */}
           {mentionQuery !== undefined && (
-            <div className="mb-2">
+            <div className="relative mb-2">
               <MentionSuggestions
                 query={mentionQuery}
                 onSelect={(agent) => {
@@ -586,20 +647,20 @@ export const SimplifiedChat: React.FC = () => {
             onSubmit={handleSubmit}
             onDrop={attach.onDrop}
             onDragOver={(e) => e.preventDefault()}
-            className="group relative rounded-3xl border border-white/85 dark:border-white/15 bg-white/75 dark:bg-slate-900/65 hover:border-white dark:hover:border-white/25 focus-within:border-sky-500/70 dark:focus-within:border-sky-400/60 focus-within:ring-4 focus-within:ring-sky-500/15 shadow-[0_12px_36px_-8px_rgba(15,23,42,0.15),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_12px_36px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl backdrop-saturate-150 transition-all"
+            className="group relative rounded-2xl sm:rounded-3xl border border-white/85 dark:border-white/15 bg-white/80 dark:bg-slate-900/70 hover:border-white dark:hover:border-white/25 focus-within:border-sky-500/70 dark:focus-within:border-sky-400/60 focus-within:ring-4 focus-within:ring-sky-500/15 shadow-[0_12px_36px_-8px_rgba(15,23,42,0.15),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_12px_36px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl backdrop-saturate-150 transition-all"
           >
             {/* Top Toolbar Inside Bar */}
-            <div className="flex items-center justify-between border-b border-white/80 dark:border-white/[0.08] px-3.5 py-1.5 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/80 dark:border-white/[0.08] px-2.5 sm:px-3.5 py-1.5 text-xs">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2">
                 <AgentTargetPicker />
-                <span className="h-3 w-px bg-slate-300 dark:bg-white/10" />
+                <span className="hidden sm:inline h-3 w-px bg-slate-300 dark:bg-white/10" />
                 <SearchProviderPicker />
               </div>
 
               <button
                 type="button"
                 onClick={toggleAutopilot}
-                className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition-all ${
+                className={`flex shrink-0 items-center gap-1 rounded-full px-2 sm:px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md transition-all ${
                   autopilot
                     ? 'border border-sky-500/40 bg-sky-500/15 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 shadow-[0_0_12px_-4px_rgba(14,165,233,0.65)]'
                     : 'border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white dark:hover:bg-white/10'
@@ -607,14 +668,14 @@ export const SimplifiedChat: React.FC = () => {
                 title="Autopilot automatically routes or constructs the needed agent"
               >
                 <Zap className={`h-2.5 w-2.5 ${autopilot ? 'fill-sky-500 text-sky-500 dark:fill-sky-400 dark:text-sky-400' : ''}`} />
-                <span>Autopilot</span>
+                <span className="hidden sm:inline">Autopilot</span>
                 <span>{autopilot ? 'On' : 'Off'}</span>
               </button>
             </div>
 
             {/* Attached file chips & errors */}
             {(attach.files.length > 0 || attach.error) && (
-              <div className="px-3.5 pt-2 space-y-1">
+              <div className="px-3 pt-1.5 space-y-1">
                 <AttachmentChips files={attach.files} onRemove={attach.remove} />
                 {attach.error && (
                   <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
@@ -625,11 +686,11 @@ export const SimplifiedChat: React.FC = () => {
             )}
 
             {/* Input Row */}
-            <div className="flex items-end gap-2 px-3 pb-2 pt-2">
+            <div className="flex items-end gap-1.5 sm:gap-2 px-2.5 sm:px-3 pb-1.5 pt-1.5 sm:pb-2 sm:pt-2">
               <AttachButton
                 onFiles={attach.add}
                 disabled={isChatLoading}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 hover:text-slate-950 hover:bg-slate-900/10 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
+                className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full text-slate-600 hover:text-slate-950 hover:bg-slate-900/10 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
                 title="Attach images or documents (PDF, Word, Excel, PowerPoint, text, code, etc.)"
               >
                 <Paperclip className="h-4 w-4" />
@@ -649,33 +710,33 @@ export const SimplifiedChat: React.FC = () => {
                     ? 'Ask anything or describe an agent to build...'
                     : 'Message the Architect...'
                 }
-                className="flex-1 resize-none bg-transparent py-1.5 text-sm md:text-base text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none max-h-[180px] leading-relaxed"
+                className="flex-1 resize-none bg-transparent py-1.5 text-sm md:text-base text-slate-900 dark:text-slate-100 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none max-h-[160px] leading-relaxed"
               />
 
               {isChatLoading || isGeneratingAgent ? (
                 <button
                   type="button"
                   onClick={stopExecution}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-500 hover:bg-rose-600 active:scale-95 text-white shadow-md shadow-rose-500/35 transition-all group"
+                  className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-rose-500 hover:bg-rose-600 active:scale-95 text-white shadow-md shadow-rose-500/35 transition-all group"
                   title="Stop execution and free chat (Esc)"
                 >
-                  <Square className="h-4 w-4 fill-current group-hover:scale-90 transition-transform" />
+                  <Square className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-current group-hover:scale-90 transition-transform" />
                 </button>
               ) : (
                 <button
                   type="submit"
                   disabled={!inputVal.trim() && attach.files.length === 0}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-md shadow-sky-500/35 active:scale-95 transition-all disabled:opacity-30 disabled:shadow-none"
+                  className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-md shadow-sky-500/35 active:scale-95 transition-all disabled:opacity-30 disabled:shadow-none"
                   title="Send message (Enter)"
                 >
-                  <Send className="h-4 w-4" />
+                  <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 </button>
               )}
             </div>
           </form>
 
-          {/* Subtext */}
-          <div className="mt-2 text-center text-[10px] text-slate-600 dark:text-slate-400">
+          {/* Subtext hidden on mobile to maximize visible chat area */}
+          <div className="hidden sm:block mt-1.5 text-center text-[10px] text-slate-600 dark:text-slate-400">
             <span>Tectonic Architect · Autopilot AI Engine · Real-time 3D Sync</span>
           </div>
         </div>

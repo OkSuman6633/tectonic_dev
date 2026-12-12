@@ -392,8 +392,8 @@ export interface BuilderModelOption {
   description: string;
 }
 
-/** Which model serves a user's Builder: the platform default, or their own saved override. */
-export type ModelMode = 'default' | 'custom';
+/** Which model serves a user's Builder: Tectonic default, Tectonic chosen (auto-routed), or User chosen. */
+export type ModelMode = 'default' | 'tectonic_chosen' | 'custom';
 
 /** A user's one saved override (GET /studio/settings). Their key is never returned, only its first characters. */
 export interface CustomModelOverride {
@@ -436,6 +436,53 @@ export interface StudioSettings {
   /** Keys are server-wide: only admins may change them. Any user may pick their own model. */
   can_edit_keys?: boolean;
   default_model?: string;
+  /** Admin-controlled allowlist and default used when 'tectonic_chosen' routing is active. */
+  allowed_models?: Array<{ model_id: string; provider: string; description: string }>;
+  registry_default_model?: string;
+  /** Enterprise organization policy bound to the signed-in user's organization. */
+  org_policy?: OrgPolicy;
+}
+
+export interface TonePreset {
+  id: string;
+  label: string;
+  description: string;
+  prompt: string;
+}
+
+export interface OrgPolicy {
+  org_id: string;
+  org_name: string;
+  org_slug: string;
+  plan_tier: string;
+  tone_preset: string;
+  tone_preset_label?: string;
+  tone_instructions: string;
+  enforce_tone: boolean;
+  default_model_mode: 'default' | 'tectonic_chosen';
+  allow_user_model_override: boolean;
+  updated_by?: string;
+  updated_at?: number;
+  effective_prompt_preview?: string;
+}
+
+export interface OrgSettingsResponse {
+  policy: OrgPolicy;
+  presets: TonePreset[];
+  can_edit: boolean;
+  role: 'super_admin' | 'org_admin' | 'employee';
+}
+
+export interface OrgMember {
+  id: string;
+  username: string;
+  email: string;
+  admin: boolean;
+  role: string;
+  rbac_role: 'super_admin' | 'org_admin' | 'employee';
+  org_id: string;
+  org_name: string;
+  status: 'active' | 'disabled';
 }
 
 export interface ConversationSummary {
@@ -478,10 +525,22 @@ export interface ApiKeyRecord {
   created_at: number;
   updated_at: number;
   revoked_at: number | null;
+  revoked_by?: string | null;
+  org_id?: string;
+  org_name?: string;
+  owner_username?: string;
+  owner_email?: string;
+  owner_role?: string;
+  created_by_user_id?: string;
+  created_by_username?: string;
 }
 
 export interface ApiKeyListResponse {
   keys: ApiKeyRecord[];
+  enterprise_keys?: ApiKeyRecord[];
+  is_admin?: boolean;
+  rbac_role?: 'super_admin' | 'org_admin' | 'employee';
+  org_id?: string;
   scopes: string[];
   presets: Record<string, string[]>;
   plan_default_rpm: number;
@@ -505,6 +564,10 @@ export interface ApiUsageLogItem {
   tokens_used: number;
   ip: string | null;
   created_at: number;
+  owner_username?: string;
+  key_name?: string;
+  key_prefix?: string;
+  org_id?: string;
 }
 
 export interface ApiUsageSummary {

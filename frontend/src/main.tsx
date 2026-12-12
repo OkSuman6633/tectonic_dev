@@ -21,13 +21,14 @@ const start = async () => {
     root.render(<StrictMode><LoginScreen /></StrictMode>)
     return
   }
-  // A signed-in user who has not picked a plan yet or whose subscription has expired chooses first.
+  // A signed-in user who has not picked/verified a plan yet or whose subscription has expired chooses + pays first.
   if (needAuth && getToken()) {
     const status = await getPlan()
     const isExpired = Boolean(status?.is_expired || status?.subscription_status === 'expired');
-    if (status && (!status.plan_id || isExpired)) {
+    const needsOnboarding = Boolean(status?.requires_onboarding_checkout);
+    if (status && (!status.plan_id || isExpired || needsOnboarding)) {
       const { PlanPicker } = await import('./components/plans/PlanPicker.tsx')
-      root.render(<StrictMode><PlanPicker expired={isExpired} /></StrictMode>)
+      root.render(<StrictMode><PlanPicker expired={isExpired} onboarding={needsOnboarding} /></StrictMode>)
       return
     }
   }

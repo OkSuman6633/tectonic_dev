@@ -194,6 +194,13 @@ export function isActiveAgentState(state: AgentState | string | undefined): bool
 function zoneDisplayTitle(layout: OfficeLayout, modId: string): { zoneId?: string; zoneLabel: string; interactLabel: string } {
   const zoneId = layout.stationZoneIds[modId];
   const zone = layout.externalZones.find((z) => z.id === zoneId);
+  if (modId === 'mcp') {
+    return {
+      zoneId: zone?.id ?? zoneId,
+      zoneLabel: 'MCP Gateway',
+      interactLabel: 'Calling external MCP server',
+    };
+  }
   if (!zone) {
     return {
       zoneId,
@@ -301,6 +308,9 @@ export function resolveEmployeeDirective(
     const availableMods = Object.keys(layout.stationStandPoints);
     const matchedMod =
       availableMods.find((m) => toolLower.includes(m)) ??
+      (/^mcp[_\b]/i.test(toolLower)
+        ? availableMods.find((m) => m === 'mcp')
+        : undefined) ??
       (/search|web|research|rag|knowledge/.test(toolLower)
         ? availableMods.find((m) => m === 'agentic_rag' || m === 'vector_db' || m === 'intent_detection')
         : undefined) ??

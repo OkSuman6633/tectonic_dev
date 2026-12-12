@@ -187,7 +187,12 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       remountWindows: () => set((s) => ({ viewNonce: s.viewNonce + 1 })),
 
       applyPreset: (preset) => set({ ...presetState(preset), focused: null }),
-      resetLayout: () => set({ ...presetState(get().preset), focused: null }),
+      resetLayout: () => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('tectonic:reset-stage'));
+        }
+        set({ ...presetState(get().preset), focused: null });
+      },
 
       commitLayout: (cells) =>
         set((s) => {
