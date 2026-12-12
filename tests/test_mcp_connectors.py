@@ -368,3 +368,86 @@ def test_mcp_tool_calls_emit_module_telemetry_for_3d_office():
     finally:
         if listener in telemetry.hub._listeners:
             telemetry.hub._listeners.remove(listener)
+
+
+def test_mcp_reconnect_preserves_untouched_secrets_and_rejects_bad_creds(mcp_app, monkeypatch):
+    from agent_builder import db, mcp_connectors
+
+    client, _tmp_path = mcp_app
+    alice = client.post(
+        "/auth/register",
+        json={"username": "reconn_user", "email": "reconn@test.local", "password": "password-1234"},
+    ).json()
+    hdr = {"Authorization": f"Bearer {alice['token']}"}
+
+    async def fake_probe(**kwargs):
+        headers = kwargs.get("headers") or {}
+        if headers.get("Authorization") == "Bearer bad-token":
+            raise mcp_connectors.McpConnectionError("401 Unauthorized")
+        return [{"name": "ping", "description": "Ping tool", "input_schema": {"type": "object"}}]
+
+    monkeypatch.setattr(mcp_connectors, "probe_mcp_server", fake_probe)
+
+    res = client.post(
+        "/connectors/mcp",
+        headers=hdr,
+        json={
+            "name": "MultiHdr",
+            "transport": "streamable_http",
+            "url": "https://mcp.example.com/mcp",
+            "headers": {"Authorization": "Bearer good-token-1", "X-Workspace-Id": "ws-secret-99"},
+        },
+    )
+    assert res.status_code == 200, res.text
+    srv = res.json()["server"]
+    assert set(srv["header_hints"].keys()) == {"Authorization", "X-Workspace-Id"}
+
+    # Failed reconnect must NOT clobber previously stored working secrets
+    bad = client.patch(
+        f"/connectors/mcp/{srv['id']}",
+        headers=hdr,
+        json={"headers": {"Authorization": "Bearer bad-token"}, "merge_secrets": True},
+    )
+    assert bad.status_code == 400
+    stored_before = db.McpServerRepository.get(alice["user"]["id"], srv["id"])
+    assert mcp_connectors._decrypt_dict(stored_before["headers_encrypted"]) == {
+        "Authorization": "Bearer good-token-1",
+        "X-Workspace-Id": "ws-secret-99",
+    }
+
+    # Successful reconnect updating only Authorization preserves X-Workspace-Id
+    ok = client.patch(
+        f"/connectors/mcp/{srv['id']}",
+        headers=hdr,
+        json={"headers": {"Authorization": "Bearer good-token-2"}, "merge_secrets": True, "enabled": True},
+    )
+    assert ok.status_code == 200, ok.text
+    stored_after = db.McpServerRepository.get(alice["user"]["id"], srv["id"])
+    assert mcp_connectors._decrypt_dict(stored_after["headers_encrypted"]) == {
+        "Authorization": "Bearer good-token-2",
+        "X-Workspace-Id": "ws-secret-99",
+    }
+
+
+def test_mcp_security_guardrails_ssrf_stdio_and_scrubbing(monkeypatch):
+    from agent_builder import mcp_connectors
+
+    # Cloud metadata endpoint is always blocked
+    with pytest.raises(mcp_connectors.McpConnectionError, match="metadata"):
+        mcp_connectors._validate_url("http://169.254.169.254/latest/meta-data/")
+
+    # Hosted Cloud Run blocks private IPs and stdio unless explicitly allowed
+    monkeypatch.setenv("K_SERVICE", "tectonic-prod")
+    monkeypatch.delenv("TECTONIC_MCP_ALLOW_LOCALHOST", raising=False)
+    monkeypatch.delenv("TECTONIC_MCP_ALLOW_STDIO", raising=False)
+
+    with pytest.raises(mcp_connectors.McpConnectionError, match="private/loopback"):
+        mcp_connectors._validate_url("http://10.0.0.5:8000/mcp")
+    with pytest.raises(mcp_connectors.McpConnectionError, match="hosted cloud"):
+        mcp_connectors._validate_stdio("npx", ["-y", "@modelcontextprotocol/server-memory"])
+
+    # Secret scrubbing masks encrypted secrets if they appear in error text
+    mcp_connectors._register_secret("super-secret-bearer-value-9988")
+    assert "super-secret-bearer-value-9988" not in mcp_connectors._scrub(
+        "Upstream failed with Bearer super-secret-bearer-value-9988"
+    )

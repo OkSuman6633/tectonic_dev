@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Code2,
   Globe,
+  KeyRound,
   Pause,
   Play,
   Plus,
@@ -49,9 +50,16 @@ function kvListToRecord(rows: KV[]): Record<string, string> {
 }
 
 function McpServerCard({ server }: { server: McpServerSummary }) {
-  const { toggleMcp, refreshMcp, disconnectMcp } = useConnectorsStore();
+  const { toggleMcp, refreshMcp, disconnectMcp, reconnectMcp } = useConnectorsStore();
   const [expanded, setExpanded] = useState(false);
-  const [busy, setBusy] = useState<'toggle' | 'refresh' | 'disconnect' | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [editUrl, setEditUrl] = useState(server.url || '');
+  const [editCommand, setEditCommand] = useState(server.command || '');
+  const [editArgs, setEditArgs] = useState((server.args || []).join(' '));
+  const [secretUpdates, setSecretUpdates] = useState<Record<string, string>>({});
+  const [removedKeys, setRemovedKeys] = useState<string[]>([]);
+  const [newKvRows, setNewKvRows] = useState<KV[]>([]);
+  const [busy, setBusy] = useState<'toggle' | 'refresh' | 'disconnect' | 'reconnect' | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const meta = TRANSPORT_META[server.transport] ?? TRANSPORT_META.streamable_http;
@@ -61,6 +69,71 @@ function McpServerCard({ server }: { server: McpServerSummary }) {
     server.transport === 'stdio'
       ? `${server.command} ${server.args.join(' ')}`.trim()
       : server.url;
+  const savedHints = server.transport === 'stdio' ? server.env_hints || {} : server.header_hints || {};
+  const savedKeys = Object.keys(savedHints).filter((k) => !removedKeys.includes(k));
+
+  const openReconnect = () => {
+    setEditUrl(server.url || '');
+    setEditCommand(server.command || '');
+    setEditArgs((server.args || []).join(' '));
+    setSecretUpdates({});
+    setRemovedKeys([]);
+    setNewKvRows([]);
+    setErr(null);
+    setReconnecting((v) => !v);
+  };
+
+  const handleReconnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy('reconnect');
+    setErr(null);
+    try {
+      const updatedSecrets: Record<string, string> = {};
+      for (const [k, v] of Object.entries(secretUpdates)) {
+        const cleanK = k.trim();
+        if (cleanK && v !== '') updatedSecrets[cleanK] = v;
+      }
+      for (const row of newKvRows) {
+        const cleanK = row.key.trim();
+        if (cleanK && row.value !== '') {
+          updatedSecrets[cleanK] =
+            server.transport !== 'stdio' &&
+            cleanK.toLowerCase() === 'authorization' &&
+            !row.value.trim().toLowerCase().startsWith('bearer ')
+              ? `Bearer ${row.value.trim()}`
+              : row.value;
+        }
+      }
+      if (server.transport !== 'stdio' && updatedSecrets.Authorization && !updatedSecrets.Authorization.toLowerCase().startsWith('bearer ')) {
+        updatedSecrets.Authorization = `Bearer ${updatedSecrets.Authorization.trim()}`;
+      }
+
+      const payload: Parameters<typeof reconnectMcp>[1] = {
+        enabled: true,
+        merge_secrets: true,
+      };
+      if (server.transport === 'stdio') {
+        payload.command = editCommand.trim();
+        payload.args = editArgs.trim().split(/\s+/).filter(Boolean);
+        if (Object.keys(updatedSecrets).length > 0) payload.env = updatedSecrets;
+        if (removedKeys.length > 0) payload.remove_env_keys = removedKeys;
+      } else {
+        payload.url = editUrl.trim();
+        if (Object.keys(updatedSecrets).length > 0) payload.headers = updatedSecrets;
+        if (removedKeys.length > 0) payload.remove_header_keys = removedKeys;
+      }
+
+      await reconnectMcp(server.id, payload);
+      setSecretUpdates({});
+      setRemovedKeys([]);
+      setNewKvRows([]);
+      setReconnecting(false);
+    } catch (e: any) {
+      setErr(e?.message || 'Reconnect failed');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
     <div className="rounded-xl border border-studio-border bg-black/20 p-3">
@@ -107,6 +180,14 @@ function McpServerCard({ server }: { server: McpServerSummary }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
+          <Button
+            variant={server.status === 'error' ? 'primary' : 'default'}
+            disabled={!!busy}
+            onClick={openReconnect}
+            title="Update endpoint or re-enter credentials"
+          >
+            <KeyRound className="h-3 w-3" /> Reconnect
+          </Button>
           <Button
             busy={busy === 'refresh'}
             disabled={!!busy}
@@ -171,6 +252,122 @@ function McpServerCard({ server }: { server: McpServerSummary }) {
         </div>
       )}
       <ErrorNote error={err} />
+
+      {reconnecting && (
+        <form onSubmit={handleReconnect} className="mt-2.5 space-y-2.5 rounded-lg border border-sky-500/25 bg-black/30 p-2.5">
+          <div className="text-[11px] font-medium text-sky-200">
+            Reconnect {server.name} — enter new credentials only where needed (blank keeps saved secrets).
+          </div>
+          {server.transport === 'stdio' ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-[10.5px] text-[var(--studio-text-secondary)]">
+                Command *
+                <input
+                  required
+                  value={editCommand}
+                  onChange={(e) => setEditCommand(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-studio-surface px-2 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+              </label>
+              <label className="text-[10.5px] text-[var(--studio-text-secondary)]">
+                Arguments
+                <input
+                  value={editArgs}
+                  onChange={(e) => setEditArgs(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-studio-surface px-2 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+              </label>
+            </div>
+          ) : (
+            <label className="block text-[10.5px] text-[var(--studio-text-secondary)]">
+              MCP Endpoint URL *
+              <input
+                required
+                value={editUrl}
+                onChange={(e) => setEditUrl(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-white/10 bg-studio-surface px-2 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none"
+              />
+            </label>
+          )}
+
+          {savedKeys.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] text-[var(--studio-text-secondary)]">
+                Saved {server.transport === 'stdio' ? 'Environment Variables' : 'Headers'}
+              </div>
+              {savedKeys.map((k) => (
+                <div key={k} className="flex items-center gap-1.5">
+                  <span className="w-36 shrink-0 truncate rounded border border-white/10 bg-white/[0.04] px-2 py-1 font-mono text-[10.5px] text-slate-300" title={k}>
+                    {k}
+                  </span>
+                  <input
+                    type="password"
+                    value={secretUpdates[k] ?? ''}
+                    onChange={(e) => setSecretUpdates((prev) => ({ ...prev, [k]: e.target.value }))}
+                    placeholder={`Saved (${savedHints[k]}) — blank keeps current`}
+                    autoComplete="new-password"
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-studio-surface px-2 py-1 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setRemovedKeys((prev) => [...prev, k])}
+                    className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                    title={`Remove ${k}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[10.5px] text-[var(--studio-text-secondary)]">
+              <span>{server.transport === 'stdio' ? 'Add Environment Variable' : 'Add Header / Bearer Token'}</span>
+              <button
+                type="button"
+                onClick={() => setNewKvRows((prev) => [...prev, { key: '', value: '' }])}
+                className="text-[10.5px] text-sky-300 hover:text-sky-200"
+              >
+                + Add {server.transport === 'stdio' ? 'Env Var' : 'Header'}
+              </button>
+            </div>
+            {newKvRows.map((row, idx) => (
+              <div key={idx} className="flex items-center gap-1.5">
+                <input
+                  value={row.key}
+                  onChange={(e) => setNewKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)))}
+                  placeholder={server.transport === 'stdio' ? 'API_KEY' : 'Authorization'}
+                  className="w-36 shrink-0 rounded-lg border border-white/10 bg-studio-surface px-2 py-1 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+                <input
+                  type="password"
+                  value={row.value}
+                  onChange={(e) => setNewKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
+                  placeholder="Secret value"
+                  autoComplete="new-password"
+                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-studio-surface px-2 py-1 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setNewKvRows((prev) => prev.filter((_, i) => i !== idx))}
+                  className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                  title="Remove row"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button disabled={busy === 'reconnect'} onClick={() => setReconnecting(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" busy={busy === 'reconnect'} disabled={!!busy}>
+              Save &amp; Reconnect
+            </Button>
+          </div>
+        </form>
+      )}
 
       <div className="mt-2">
         <button
@@ -242,7 +439,8 @@ export const McpSection: React.FC = () => {
       };
     }
     const headers = { ...kv };
-    if (bearerToken.trim() && !headers.Authorization) {
+    const hasAuthHeader = Object.keys(headers).some((k) => k.toLowerCase() === 'authorization');
+    if (bearerToken.trim() && !hasAuthHeader) {
       headers.Authorization = bearerToken.trim().toLowerCase().startsWith('bearer ')
         ? bearerToken.trim()
         : `Bearer ${bearerToken.trim()}`;

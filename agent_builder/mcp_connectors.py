@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -69,6 +70,11 @@ _SAFE_ENV_KEYS = (
     "USERPROFILE",
     "APPDATA",
     "LOCALAPPDATA",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "NVM_HOME",
+    "NVM_SYMLINK",
     "VIRTUAL_ENV",
     "PYTHONIOENCODING",
     "SSL_CERT_FILE",
@@ -141,6 +147,15 @@ def _register_secret(secret: str) -> None:
         pass
 
 
+def _scrub(text: str) -> str:
+    try:
+        from tectonic_runtime.connectors.redaction import scrub
+
+        return str(scrub(text))
+    except Exception:
+        return text
+
+
 def _mask_secret(value: str) -> str:
     s = str(value or "")
     if len(s) <= 4:
@@ -184,15 +199,40 @@ def _normalize_transport(raw_transport: str | None, *, url: str = "", command: s
     raise McpConnectionError("Select a transport ('streamable_http', 'sse', or 'stdio') and provide URL or command.")
 
 
+_BLOCKED_METADATA_HOSTS = {
+    "169.254.169.254",
+    "metadata.google.internal",
+    "metadata.goog",
+}
+
+
 def _validate_url(url: str) -> str:
     cleaned = (url or "").strip()
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise McpConnectionError(f"Invalid MCP server URL {cleaned!r}. Expected http:// or https:// endpoint.")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise McpConnectionError(f"Invalid MCP server URL {cleaned!r}: missing host.")
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise McpConnectionError(f"Blocked MCP server host {host!r} (cloud metadata endpoints are not allowed).")
+    if os.getenv("K_SERVICE") and os.getenv("TECTONIC_MCP_ALLOW_LOCALHOST", "").lower() != "true":
+        if host in ("localhost", "ip6-localhost") or host.endswith(".local"):
+            raise McpConnectionError(f"Blocked private/local MCP host {host!r} in hosted deployment.")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast):
+            raise McpConnectionError(f"Blocked private/loopback MCP IP {host!r} in hosted deployment.")
     return cleaned
 
 
 def _validate_stdio(command: str, args: Any) -> tuple[str, list[str]]:
+    if os.getenv("K_SERVICE") and os.getenv("TECTONIC_MCP_ALLOW_STDIO", "").lower() != "true":
+        raise McpConnectionError(
+            "Local stdio MCP servers are disabled in hosted cloud deployments; use Streamable HTTP or SSE."
+        )
     cmd = (command or "").strip()
     if not cmd:
         raise McpConnectionError("Stdio MCP server requires a command (e.g. 'npx', 'uvx', 'python').")
@@ -272,6 +312,11 @@ def _build_stdio_env(user_env: dict[str, str]) -> dict[str, str]:
         val = os.environ.get(key)
         if val is not None:
             merged[key] = val
+    # Keep npx/npm silent on stdout so JSON-RPC stdio frames are never corrupted on cold installs.
+    merged.setdefault("NPM_CONFIG_UPDATE_NOTIFIER", "false")
+    merged.setdefault("NPM_CONFIG_FUND", "false")
+    merged.setdefault("NPM_CONFIG_AUDIT", "false")
+    merged.setdefault("NPM_CONFIG_LOGLEVEL", "silent")
     merged.update(user_env)
     return merged
 
@@ -343,6 +388,7 @@ async def probe_mcp_server(
     timeout: float = _PROBE_TIMEOUT_SECONDS,
 ) -> list[dict[str, Any]]:
     """Open a real MCP session, verify handshake & list_tools(), then close cleanly."""
+    effective_timeout = max(timeout, 45.0) if transport == "stdio" else timeout
     conn_params = _build_connection_params(
         transport=transport,
         url=url,
@@ -350,18 +396,18 @@ async def probe_mcp_server(
         args=args,
         headers=headers,
         env=env,
-        timeout=min(timeout, 20.0),
+        timeout=min(effective_timeout, 45.0 if transport == "stdio" else 20.0),
     )
     toolset = McpToolset(connection_params=conn_params, tool_name_prefix=tool_name_prefix or None)
     try:
-        tools = await asyncio.wait_for(toolset.get_tools(), timeout=timeout)
+        tools = await asyncio.wait_for(toolset.get_tools(), timeout=effective_timeout)
         return _extract_tool_metadata(tools)
     except asyncio.TimeoutError as exc:
         raise McpConnectionError(
             f"Timed out after {int(timeout)}s connecting to MCP server ({transport}). Check URL/command and auth."
         ) from exc
     except Exception as exc:
-        msg = str(exc).strip() or type(exc).__name__
+        msg = _scrub(str(exc).strip() or type(exc).__name__)
         raise McpConnectionError(f"Could not connect to MCP server: {msg}") from exc
     finally:
         try:
@@ -518,6 +564,9 @@ async def update_server(
     args: list[str] | str | None = None,
     headers: dict[str, str] | None = None,
     env: dict[str, str] | None = None,
+    merge_secrets: bool = False,
+    remove_header_keys: list[str] | None = None,
+    remove_env_keys: list[str] | None = None,
 ) -> dict[str, Any]:
     owner = normalize_owner(user_id)
     rec = McpServerRepository.get(owner, server_id)
@@ -535,24 +584,62 @@ async def update_server(
             args if args is not None else rec.get("args") or [],
         )
 
+    existing_hdrs = _decrypt_dict(rec.get("headers_encrypted"))
+    existing_env = _decrypt_dict(rec.get("env_encrypted"))
+
     hdr_enc: str | None = None
     hdr_hints: dict[str, str] | None = None
-    if headers is not None:
-        clean_hdrs = _clean_kv_dict(headers, "headers")
-        hdr_enc = _encrypt_dict(clean_hdrs)
-        hdr_hints = _hints_for(clean_hdrs)
+    next_hdrs = dict(existing_hdrs)
+    if headers is not None or remove_header_keys:
+        clean_hdrs = _clean_kv_dict(headers, "headers") if headers is not None else {}
+        if merge_secrets or headers is None:
+            for rk in remove_header_keys or []:
+                next_hdrs.pop(str(rk).strip(), None)
+            next_hdrs.update(clean_hdrs)
+        else:
+            next_hdrs = clean_hdrs
+        hdr_enc = _encrypt_dict(next_hdrs)
+        hdr_hints = _hints_for(next_hdrs)
 
     env_enc: str | None = None
     env_hints: dict[str, str] | None = None
-    if env is not None:
-        clean_env = _clean_kv_dict(env, "env")
-        env_enc = _encrypt_dict(clean_env)
-        env_hints = _hints_for(clean_env)
+    next_env = dict(existing_env)
+    if env is not None or remove_env_keys:
+        clean_env = _clean_kv_dict(env, "env") if env is not None else {}
+        if merge_secrets or env is None:
+            for rk in remove_env_keys or []:
+                next_env.pop(str(rk).strip(), None)
+            next_env.update(clean_env)
+        else:
+            next_env = clean_env
+        env_enc = _encrypt_dict(next_env)
+        env_hints = _hints_for(next_env)
+
+    needs_probe = bool(
+        enabled is True
+        or url is not None
+        or command is not None
+        or args is not None
+        or headers is not None
+        or env is not None
+        or remove_header_keys
+        or remove_env_keys
+    )
+    probed_tools: list[dict[str, Any]] | None = None
+    if needs_probe:
+        probed_tools = await probe_mcp_server(
+            transport=rec["transport"],
+            url=new_url if new_url is not None else (rec.get("url") or ""),
+            command=new_cmd if new_cmd is not None else (rec.get("command") or ""),
+            args=new_args if new_args is not None else list(rec.get("args") or []),
+            headers=next_hdrs,
+            env=next_env,
+        )
 
     status_val: str | None = None
     if enabled is False:
         status_val = "paused"
-    elif enabled is True and rec.get("status") == "paused":
+    elif needs_probe:
         status_val = "connected"
 
     updated = McpServerRepository.update(
@@ -561,6 +648,9 @@ async def update_server(
         name=name,
         enabled=enabled,
         status=status_val,
+        last_error=None if needs_probe else ...,
+        tools=probed_tools,
+        touch_connected_at=needs_probe,
         url=new_url,
         command=new_cmd,
         args=new_args,
@@ -571,9 +661,6 @@ async def update_server(
     )
     if updated is None:
         raise McpConnectionError("MCP server connection not found.")
-
-    if enabled is True or url is not None or command is not None or headers is not None or env is not None:
-        return await refresh_server(owner, server_id)
     return _public_server(updated)
 
 
@@ -746,9 +833,10 @@ class TectonicUserMcpToolset(BaseToolset):
                         touch_connected_at=True,
                     )
             except Exception as exc:
-                logger.warning("MCP server '%s' (%s) unavailable during get_tools: %s", rec.get("name"), rec.get("id"), exc)
+                safe_err = _scrub(str(exc))
+                logger.warning("MCP server '%s' (%s) unavailable during get_tools: %s", rec.get("name"), rec.get("id"), safe_err)
                 try:
-                    McpServerRepository.update(owner, rec["id"], status="error", last_error=str(exc)[:300])
+                    McpServerRepository.update(owner, rec["id"], status="error", last_error=safe_err[:300])
                 except Exception:
                     pass
                 continue

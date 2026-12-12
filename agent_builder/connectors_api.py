@@ -220,6 +220,9 @@ async def update_mcp_server(server_id: str, body: dict = Body(...)) -> dict:
             args=body.get("args") if "args" in body else None,
             headers=body.get("headers") if "headers" in body else None,
             env=body.get("env") if "env" in body else None,
+            merge_secrets=bool(body.get("merge_secrets", False)),
+            remove_header_keys=body.get("remove_header_keys") if isinstance(body.get("remove_header_keys"), list) else None,
+            remove_env_keys=body.get("remove_env_keys") if isinstance(body.get("remove_env_keys"), list) else None,
         )
         return {"status": "updated", "server": server}
     except mcp_connectors.McpConnectionError as exc:

@@ -4,6 +4,7 @@ substitutions:
   _SERVICE_NAME: 'tectonic'
   _STATE_BUCKET: ''
   _APIFY_SECRET: ''
+  _ANTHROPIC_SECRET: ''
   _SMTP_USER_SECRET: ''
   _SMTP_PASS_SECRET: ''
 
@@ -42,6 +43,11 @@ steps:
         elif gcloud secrets describe apify-token >/dev/null 2>&1; then
           SECRETS="$${SECRETS},APIFY_TOKEN=apify-token:latest"
         fi
+        if [ -n "${_ANTHROPIC_SECRET}" ]; then
+          SECRETS="$${SECRETS},${_ANTHROPIC_SECRET}"
+        elif gcloud secrets describe anthropic-api-key >/dev/null 2>&1; then
+          SECRETS="$${SECRETS},ANTHROPIC_API_KEY=anthropic-api-key:latest"
+        fi
         if [ -n "${_SMTP_USER_SECRET}" ]; then
           SECRETS="$${SECRETS},${_SMTP_USER_SECRET}"
         elif gcloud secrets describe tectonic-smtp-user >/dev/null 2>&1; then
@@ -76,7 +82,7 @@ steps:
           --timeout 3600 \
           --port 8080 \
           --set-secrets "$${SECRETS}" \
-          --set-env-vars "GEMINI_MODEL=gemini-3.6-flash,ADK_SUPPRESS_GEMINI_LITELLM_WARNINGS=true,BUILDER_MODEL=gemini-3.6-flash,TECTONIC_DATA_DIR=/app/data,TECTONIC_GCS_BUCKET=$${STATE_BUCKET}"
+          --set-env-vars "GEMINI_MODEL=gemini-4-hydrogen,BUILDER_MODEL=gemini-4-hydrogen,MODEL_NAME=gemini-4-hydrogen,TECTONIC_DEFAULT_MODEL=gemini-4-hydrogen,TECTONIC_DYNAMIC_ROUTING=on,TECTONIC_ROUTER_MODEL=gemini-3.5-flash-lite,TECTONIC_EMAIL_OTP_REQUIRED=on,TECTONIC_BILLING_MODE=demo,ADK_SUPPRESS_GEMINI_LITELLM_WARNINGS=true,TECTONIC_DATA_DIR=/app/data,TECTONIC_GCS_BUCKET=$${STATE_BUCKET}"
 
 options:
   logging: CLOUD_LOGGING_ONLY

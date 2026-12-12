@@ -7,6 +7,7 @@ import {
   fetchMcpServers,
   refreshMcpServer,
   updateMcpServer,
+  type UpdateMcpPayload,
 } from '../services/connectorsApi';
 import type { ConnectionSummary, ConnectorSpec, McpServerSummary } from '../types/connectors';
 
@@ -22,6 +23,7 @@ interface ConnectorsState {
   disconnectMcp: (serverId: string) => Promise<void>;
   toggleMcp: (serverId: string, enabled: boolean) => Promise<void>;
   refreshMcp: (serverId: string) => Promise<void>;
+  reconnectMcp: (serverId: string, body: UpdateMcpPayload) => Promise<void>;
   /** The active connection of a data source, if any. */
   active: (connector: string, connection?: string) => ConnectionSummary | undefined;
 }
@@ -63,6 +65,11 @@ export const useConnectorsStore = create<ConnectorsState>()((set, get) => ({
 
   refreshMcp: async (serverId) => {
     await refreshMcpServer(serverId);
+    await get().load();
+  },
+
+  reconnectMcp: async (serverId, body) => {
+    await updateMcpServer(serverId, body);
     await get().load();
   },
 

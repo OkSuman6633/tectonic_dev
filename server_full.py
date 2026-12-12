@@ -58,7 +58,21 @@ def _clean_env_key(name: str) -> None:
     if cleaned:
         os.environ[name] = cleaned
 
-for _k in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "APIFY_TOKEN"):
+for _k in (
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "APIFY_TOKEN",
+    "TECTONIC_AUTH_SECRET",
+    "TECTONIC_SMTP_USER",
+    "TECTONIC_SMTP_APP_PASSWORD",
+    "RAZORPAY_KEY_ID",
+    "RAZORPAY_KEY_SECRET",
+    "RAZORPAY_WEBHOOK_SECRET",
+    "STRIPE_SECRET_KEY",
+    "STRIPE_PUBLISHABLE_KEY",
+    "STRIPE_WEBHOOK_SECRET",
+):
     _clean_env_key(_k)
 
 # Ensure GOOGLE_API_KEY and GEMINI_API_KEY stay in sync
@@ -149,6 +163,7 @@ _MODULE_DEFS = [
     ("promptops",          "PromptOps",          "governance",   "Versioned prompt management with A/B testing and rollback."),
     ("auditability",       "Auditability",       "compliance",   "Immutable audit trail of every agent action and module call."),
     ("external_connectors", "External Connectors", "integration", "Secure bridge to clients' Meta Ads and Google Analytics 4 data."),
+    ("mcp",                "MCP Gateway",        "integration",  "Persistent multi-tenant Model Context Protocol (MCP) server tools."),
 ]
 
 def _make_module_events() -> list[str]:
@@ -276,15 +291,8 @@ except Exception as exc:
     print(f"[STARTUP] ERROR tectonic_runtime unavailable — platform modules DISABLED: {exc!r}")
 
 if RUNTIME_AVAILABLE and hub is not None:
-    # Same wiring as server.py: module activity reaches the Command Center, and every agent/tool/run event
-    # lands in the audit hash chain.
-    def _forward_module_event(event: dict) -> None:
-        hub.emit(event["type"], **{k: v for k, v in event.items() if k not in ("type", "timestamp")})
-
-    _module_bus.subscribe(_forward_module_event)
     _runtime.announce()  # re-emit registrations now that the hub is listening
     _audit = _runtime.module("auditability")
-    hub.add_listener(lambda event: None if event.get("type", "").startswith("MODULE_") else _audit.observe(event))
 
     @app.on_event("shutdown")
     async def _flush_platform_state() -> None:

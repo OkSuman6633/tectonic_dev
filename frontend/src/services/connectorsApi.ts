@@ -60,9 +60,16 @@ export const refreshMcpServer = async (serverId: string): Promise<McpServerSumma
   return (await res.json()).server as McpServerSummary;
 };
 
+export type UpdateMcpPayload = Partial<ConnectMcpPayload> & {
+  enabled?: boolean;
+  merge_secrets?: boolean;
+  remove_header_keys?: string[];
+  remove_env_keys?: string[];
+};
+
 export const updateMcpServer = async (
   serverId: string,
-  body: Partial<ConnectMcpPayload> & { enabled?: boolean },
+  body: UpdateMcpPayload,
 ): Promise<McpServerSummary> => {
   const res = await fetch(`/connectors/mcp/${encodeURIComponent(serverId)}`, {
     method: 'PATCH',
