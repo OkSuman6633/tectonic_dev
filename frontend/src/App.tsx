@@ -305,7 +305,7 @@ export const App: React.FC = () => {
           <button
             onClick={() => setShowApiKeysModal(true)}
             className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[12px] font-medium leading-none text-[var(--studio-text-secondary)] transition-colors hover:bg-white/[0.1] hover:text-[var(--studio-text)]"
-            title="Manage API Keys & access Tectonic /v1 Developer API"
+            title="Manage API Keys, Python SDK Docs & Tectonic /v1 Developer API"
           >
             <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-400" />
             <span className="hidden md:inline">API Keys</span>

@@ -354,7 +354,7 @@ _PROTECTED = (
     "/run", "/apps/", "/list-apps", "/ws/", "/auth/me",
     "/dev-ui", "/debug", "/builder", "/agent-identity", "/eval", "/version",
 )
-_PUBLIC_V1_DOCS = ("/v1/docs", "/v1/redoc", "/v1/openapi.json")
+_PUBLIC_V1_DOCS = ("/v1/docs", "/v1/redoc", "/v1/openapi.json", "/v1/health")
 _PASSWORD_KEY_MINT_PATHS = ("/v1/keys", "/api/keys")
 _ADK_PREFIXES = (
     "/run", "/apps/", "/list-apps", "/dev-ui", "/debug", "/builder",
@@ -623,7 +623,28 @@ class AuthMiddleware:
             await send(message)
 
         try:
-            with as_user(user_id), api_keys.as_api_key(key_record):
+            raw_hdrs = {k.decode("latin-1").lower(): v.decode("latin-1").strip() for k, v in (scope.get("headers") or [])}
+            ctx_agent = raw_hdrs.get("x-tectonic-agent-id") or None
+            ctx_session = raw_hdrs.get("x-tectonic-session-id") or None
+            ctx_team = raw_hdrs.get("x-tectonic-team") or None
+            if key_record is not None and (ctx_agent or ctx_team):
+                for target_ref in (ctx_agent, ctx_team):
+                    if target_ref and not api_keys.is_agent_allowed(key_record, target_ref):
+                        return await _send_json(
+                            _wrapped_send,
+                            403,
+                            {"detail": f"API key is not permitted to access agent '{target_ref}'."},
+                            path=path,
+                            request_id=request_id,
+                            error_type="permission_error",
+                            error_code="forbidden_agent",
+                        )
+            mod_ctx = (
+                {"agent_id": ctx_agent, "session_id": ctx_session, "team": ctx_team}
+                if (ctx_agent or ctx_session or ctx_team)
+                else None
+            )
+            with as_user(user_id), api_keys.as_api_key(key_record), api_keys.as_module_call_context(mod_ctx):
                 if path == "/list-apps":
                     return await _send_json(
                         _wrapped_send, 200, [BUILDER_APP, *self.list_apps()], path=path, request_id=request_id

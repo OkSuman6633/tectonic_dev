@@ -11,6 +11,7 @@ Exposes every Tectonic capability behind ``tec_live_`` API keys (or Studio sessi
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import time
@@ -21,11 +22,12 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import api_keys, directory, editor, entitlements, studio_api
-from .db import ApiUsageRepository, ConversationRepository
-from .workspace import adk_user, current_user, output_dir
+from .db import ApiUsageRepository, ConversationRepository, RunRepository
+from .workspace import adk_user, as_user, current_user, output_dir
 
 v1_router = APIRouter(prefix="/v1", tags=["v1"])
 keys_compat_router = APIRouter(prefix="/api", tags=["api-keys"])
+_active_run_tasks: dict[str, asyncio.Task[Any]] = {}
 
 
 def _actor_user_id() -> str | None:
@@ -39,6 +41,31 @@ def _require_key_owner() -> str:
     if not studio_api.auth_enabled():
         return "local"
     raise HTTPException(401, "Sign in or API key required")
+
+
+def _run_owner_id() -> str:
+    return _actor_user_id() or "local"
+
+
+def _extract_message(body: dict[str, Any]) -> str:
+    return str(
+        body.get("message")
+        or body.get("task")
+        or body.get("prompt")
+        or body.get("input")
+        or ""
+    ).strip()
+
+
+def _parse_attachments(raw: Any):
+    if not raw:
+        return None
+    from .attachments import parts_from_upload
+
+    try:
+        return parts_from_upload(raw)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def _extract_prompt_and_history(messages: Any) -> str:
@@ -136,6 +163,13 @@ async def _execute_target(
         ]
         images: list[dict[str, Any]] = []
         session_id = directory.session_id_for(session_key, directory.BUILDER)
+        try:
+            from .execution_manager import manager
+
+            manager.register_task(session_id)
+            manager.register_task(session_key)
+        except Exception:
+            pass
         runner = Runner(
             app_name=directory.BUILDER,
             agent=root_agent,
@@ -163,6 +197,113 @@ async def _execute_target(
         return res
     except directory.DirectoryError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+async def _execute_tracked(
+    target: str,
+    message: str,
+    *,
+    session_key: str,
+    attachments: list[Any] | None = None,
+    kind: str = "agent",
+) -> dict[str, Any]:
+    run_id = f"run_{secrets.token_hex(8)}"
+    owner = _run_owner_id()
+    clean_target = _normalize_target(target)
+    RunRepository.create(
+        run_id=run_id,
+        user_id=owner,
+        target=clean_target,
+        kind=kind,
+        session_id=session_key,
+        status="running",
+        input_preview=message,
+    )
+    started = time.perf_counter()
+    try:
+        result = await _execute_target(clean_target, message, session_key=session_key, attachments=attachments)
+        RunRepository.mark_completed(
+            run_id,
+            reply=str(result.get("reply") or ""),
+            trace=result.get("trace") or [],
+            images=result.get("images") or [],
+            duration_ms=int(result.get("duration_ms") or round((time.perf_counter() - started) * 1000)),
+            session_id=result.get("session_id") or session_key,
+        )
+        return {**result, "run_id": run_id}
+    except asyncio.CancelledError:
+        RunRepository.mark_cancelled(run_id, duration_ms=round((time.perf_counter() - started) * 1000))
+        raise
+    except Exception as exc:
+        detail = getattr(exc, "detail", str(exc))
+        RunRepository.mark_failed(run_id, error=str(detail), duration_ms=round((time.perf_counter() - started) * 1000))
+        raise
+
+
+def _spawn_background_run(
+    target: str,
+    message: str,
+    *,
+    session_key: str,
+    attachments: list[Any] | None = None,
+    kind: str = "agent",
+) -> dict[str, Any]:
+    _ensure_defaults_for_caller()
+    clean_target = _normalize_target(target)
+    _enforce_agent_allowlist(clean_target)
+    if not (message or "").strip() and not attachments:
+        raise HTTPException(400, "message or prompt is required")
+
+    run_id = f"run_{secrets.token_hex(8)}"
+    owner = _run_owner_id()
+    uid_ctx = _actor_user_id()
+    key_record = api_keys.current_api_key()
+    rec = RunRepository.create(
+        run_id=run_id,
+        user_id=owner,
+        target=clean_target,
+        kind=kind,
+        session_id=session_key,
+        status="queued",
+        input_preview=message,
+    )
+
+    async def _worker() -> None:
+        started = time.perf_counter()
+        with as_user(uid_ctx), api_keys.as_api_key(key_record):
+            try:
+                from .execution_manager import manager
+
+                manager.register_task(run_id)
+                manager.register_task(session_key)
+            except Exception:
+                pass
+            RunRepository.mark_running(run_id)
+            try:
+                result = await _execute_target(clean_target, message, session_key=session_key, attachments=attachments)
+                RunRepository.mark_completed(
+                    run_id,
+                    reply=str(result.get("reply") or ""),
+                    trace=result.get("trace") or [],
+                    images=result.get("images") or [],
+                    duration_ms=int(result.get("duration_ms") or round((time.perf_counter() - started) * 1000)),
+                    session_id=result.get("session_id") or session_key,
+                )
+            except asyncio.CancelledError:
+                RunRepository.mark_cancelled(run_id, duration_ms=round((time.perf_counter() - started) * 1000))
+            except Exception as exc:
+                detail = getattr(exc, "detail", str(exc))
+                RunRepository.mark_failed(
+                    run_id,
+                    error=str(detail),
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
+            finally:
+                _active_run_tasks.pop(run_id, None)
+
+    task = asyncio.create_task(_worker(), name=f"tectonic-run-{run_id}")
+    _active_run_tasks[run_id] = task
+    return rec
 
 
 # --- API Key Management (/v1/keys & /api/keys) ----------------------------------------------------
@@ -288,7 +429,28 @@ async def get_account_api_usage(limit: int = 50) -> dict[str, Any]:
     return ApiUsageRepository.summary_for_user(uid, limit=limit)
 
 
-# --- Interactive OpenAPI Docs under /v1 -----------------------------------------------------------
+# --- Health & Interactive OpenAPI Docs under /v1 --------------------------------------------------
+@v1_router.get("/health")
+async def v1_health() -> dict[str, Any]:
+    runtime_ok = False
+    module_count = 0
+    try:
+        from tectonic_runtime import get_runtime
+
+        rt = get_runtime()
+        runtime_ok = True
+        module_count = len(rt.modules)
+    except Exception:
+        pass
+    return {
+        "status": "healthy",
+        "api_version": "v1",
+        "auth_enabled": studio_api.auth_enabled(),
+        "runtime": runtime_ok,
+        "modules": module_count,
+    }
+
+
 @v1_router.get("/openapi.json", include_in_schema=False)
 async def v1_openapi(request: Request):
     return JSONResponse(request.app.openapi())
@@ -414,28 +576,50 @@ async def v1_list_agents() -> dict[str, Any]:
     return {"agents": system_agents, "directory": directory_entries}
 
 
+@v1_router.post("/agents/discover")
+async def v1_discover_agents(body: dict = Body(...)) -> dict[str, Any]:
+    """Semantically match generated agents & sub-agents against a natural-language task query."""
+    from . import discovery
+
+    _ensure_defaults_for_caller()
+    query = str(body.get("query") or body.get("task") or body.get("message") or "").strip()
+    if not query:
+        raise HTTPException(400, "query is required")
+    min_score = float(body.get("min_score", discovery.DEFAULT_MIN_SCORE))
+    entries = directory.list_entries()
+    key = api_keys.current_api_key()
+    if key is not None:
+        entries = [e for e in entries if api_keys.is_agent_allowed(key, e["id"])]
+    return discovery.discover(query, entries=entries, min_score=min_score)
+
+
+@v1_router.get("/agents/inspect/{target:path}")
+async def v1_inspect_agent(target: str) -> dict[str, Any]:
+    """Inspect metadata and topology of a single agent, sub-agent, or Builder specialist."""
+    _ensure_defaults_for_caller()
+    clean = _normalize_target(target)
+    entry = directory.resolve(clean)
+    if entry is None:
+        raise HTTPException(404, f"Agent '{target}' not found")
+    _enforce_agent_allowlist(entry["id"])
+    sub_agents = []
+    if entry.get("kind") == "project" and entry.get("project"):
+        sub_agents = [e for e in directory.project_tree(entry["project"]) if e["id"] != entry["id"]]
+    return {"agent": entry, "sub_agents": sub_agents}
+
+
 @v1_router.post("/agents/build")
 async def v1_build_agent(body: dict = Body(...)) -> dict[str, Any]:
     _enforce_agent_allowlist(directory.BUILDER)
-    message = str(body.get("message") or body.get("prompt") or "").strip()
+    message = _extract_message(body)
     if not message:
         raise HTTPException(400, "message or prompt is required")
     session_key = str(body.get("session_id") or f"build_{secrets.token_hex(6)}")
-    return await _execute_target(directory.BUILDER, message, session_key=session_key)
+    attachments = _parse_attachments(body.get("attachments"))
+    return await _execute_tracked(directory.BUILDER, message, session_key=session_key, attachments=attachments, kind="build")
 
 
-@v1_router.post("/agents/run")
-@v1_router.post("/agents/{target:path}/run")
-async def v1_run_agent(target: str = directory.BUILDER, body: dict = Body(...)):
-    _enforce_agent_allowlist(_normalize_target(target))
-    message = str(body.get("message") or body.get("prompt") or "").strip()
-    if not message:
-        raise HTTPException(400, "message or prompt is required")
-    session_key = str(body.get("session_id") or f"run_{secrets.token_hex(6)}")
-    result = await _execute_target(target, message, session_key=session_key)
-    if not body.get("stream"):
-        return result
-
+def _sse_run_response(result: dict[str, Any]) -> StreamingResponse:
     async def _sse():
         for step in result.get("trace") or []:
             yield f"event: trace\ndata: {json.dumps(step)}\n\n"
@@ -443,6 +627,143 @@ async def v1_run_agent(target: str = directory.BUILDER, body: dict = Body(...)):
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(_sse(), media_type="text/event-stream")
+
+
+@v1_router.post("/agents/run")
+@v1_router.post("/agents/{target:path}/run")
+async def v1_run_agent(target: str = directory.BUILDER, body: dict = Body(...)):
+    resolved_target = target
+    if target == directory.BUILDER:
+        body_target = body.get("target") or body.get("agent_id") or body.get("agent")
+        if body_target:
+            resolved_target = str(body_target)
+    _enforce_agent_allowlist(_normalize_target(resolved_target))
+    message = _extract_message(body)
+    attachments = _parse_attachments(body.get("attachments"))
+    if not message and not attachments:
+        raise HTTPException(400, "message or prompt is required")
+    session_key = str(body.get("session_id") or f"run_{secrets.token_hex(6)}")
+    if body.get("background"):
+        return _spawn_background_run(resolved_target, message, session_key=session_key, attachments=attachments, kind="agent")
+    result = await _execute_tracked(resolved_target, message, session_key=session_key, attachments=attachments, kind="agent")
+    if not body.get("stream"):
+        return result
+    return _sse_run_response(result)
+
+
+# --- Multi-Agent Workflows & Execution Run Monitoring ---------------------------------------------
+def _workflow_summary(project: str) -> dict[str, Any]:
+    tree = directory.project_tree(project)
+    root = tree[0] if tree else None
+    sub_agents = tree[1:] if len(tree) > 1 else []
+    return {
+        "id": project,
+        "name": root["name"] if root else project,
+        "agent_type": root.get("agent_type", "LlmAgent") if root else "LlmAgent",
+        "description": root.get("description", "") if root else "",
+        "app_name": root.get("app_name") if root else directory.app_name(project),
+        "tools": root.get("tools", []) if root else [],
+        "agent_count": len(tree),
+        "agents": tree,
+        "sub_agents": sub_agents,
+    }
+
+
+@v1_router.get("/workflows")
+async def v1_list_workflows() -> dict[str, Any]:
+    """List generated and built-in multi-agent workflows and their ADK orchestration trees."""
+    _ensure_defaults_for_caller()
+    key = api_keys.current_api_key()
+    workflows = []
+    for proj in directory.projects():
+        if key is not None and not api_keys.is_agent_allowed(key, proj):
+            continue
+        workflows.append(_workflow_summary(proj))
+    return {"workflows": workflows}
+
+
+@v1_router.get("/workflows/{project}")
+async def v1_get_workflow(project: str) -> dict[str, Any]:
+    """Inspect a specific multi-agent workflow topology."""
+    _ensure_defaults_for_caller()
+    if project not in directory.projects():
+        raise HTTPException(404, f"Workflow '{project}' not found")
+    _enforce_agent_allowlist(project)
+    return {"workflow": _workflow_summary(project)}
+
+
+@v1_router.post("/workflows/{project}/run")
+async def v1_run_workflow(project: str, body: dict = Body(...)):
+    """Execute a multi-agent workflow (or a specific sub-agent step inside it)."""
+    _ensure_defaults_for_caller()
+    if project not in directory.projects():
+        raise HTTPException(404, f"Workflow '{project}' not found")
+    step = str(body.get("step") or body.get("sub_agent") or "").strip()
+    target = step if step.startswith(f"{project}/") else (f"{project}/{step}" if step else project)
+    _enforce_agent_allowlist(target)
+    message = _extract_message(body)
+    attachments = _parse_attachments(body.get("attachments"))
+    if not message and not attachments:
+        raise HTTPException(400, "message or task is required")
+    session_key = str(body.get("session_id") or f"wf_{secrets.token_hex(6)}")
+    if body.get("background"):
+        return _spawn_background_run(target, message, session_key=session_key, attachments=attachments, kind="workflow")
+    result = await _execute_tracked(target, message, session_key=session_key, attachments=attachments, kind="workflow")
+    if not body.get("stream"):
+        return result
+    return _sse_run_response(result)
+
+
+@v1_router.post("/runs")
+async def v1_create_run(body: dict = Body(...)) -> dict[str, Any]:
+    """Start an agent or workflow execution (asynchronous by default, or set wait=true)."""
+    target = str(body.get("target") or body.get("agent_id") or body.get("workflow_id") or directory.BUILDER)
+    message = _extract_message(body)
+    attachments = _parse_attachments(body.get("attachments"))
+    if not message and not attachments:
+        raise HTTPException(400, "message or task is required")
+    session_key = str(body.get("session_id") or f"run_{secrets.token_hex(6)}")
+    kind = str(body.get("kind") or ("workflow" if body.get("workflow_id") else "agent"))
+    if body.get("wait"):
+        return await _execute_tracked(target, message, session_key=session_key, attachments=attachments, kind=kind)
+    return _spawn_background_run(target, message, session_key=session_key, attachments=attachments, kind=kind)
+
+
+@v1_router.get("/runs")
+async def v1_list_runs(status: str | None = None, target: str | None = None, limit: int = 50) -> dict[str, Any]:
+    """List execution runs for the authenticated account."""
+    runs = RunRepository.list_by_user(_run_owner_id(), status=status, target=target, limit=limit)
+    key = api_keys.current_api_key()
+    if key is not None:
+        runs = [r for r in runs if api_keys.is_agent_allowed(key, r.get("target"))]
+    return {"runs": runs}
+
+
+@v1_router.get("/runs/{run_id}")
+async def v1_get_run(run_id: str) -> dict[str, Any]:
+    """Retrieve status, trace, and result of an execution run by run_id."""
+    rec = RunRepository.get(_run_owner_id(), run_id)
+    if rec is None:
+        raise HTTPException(404, f"Run '{run_id}' not found")
+    _enforce_agent_allowlist(rec["target"])
+    return rec
+
+
+@v1_router.post("/runs/{run_id}/stop")
+async def v1_stop_run_by_id(run_id: str) -> dict[str, Any]:
+    """Cancel an active execution run by run_id."""
+    from .execution_manager import manager
+
+    rec = RunRepository.get(_run_owner_id(), run_id)
+    if rec is None:
+        raise HTTPException(404, f"Run '{run_id}' not found")
+    _enforce_agent_allowlist(rec["target"])
+    task = _active_run_tasks.get(run_id)
+    if task is not None and not task.done():
+        task.cancel()
+    await manager.abort_execution(session_id=rec.get("session_id") or run_id)
+    updated = RunRepository.mark_cancelled(run_id) or rec
+    return {"status": "stopped", "run": updated}
 
 
 @v1_router.post("/runs/stop")
@@ -545,11 +866,13 @@ async def v1_invoke_module(module: str, operation: str, payload: dict = Body(def
         plan_id = entitlements.effective_plan_id(current_user())
         detail = entitlements.module_lock_hint(plan_id, module) or f"Module '{module}' is not included in your plan."
         raise HTTPException(403, {"code": "MODULE_LOCKED", "detail": detail})
+    ctx_overrides = api_keys.module_call_context() or {}
     ctx = CallContext(
-        agent_id="api_client",
+        agent_id=ctx_overrides.get("agent_id") or "api_client",
         tenant_id=current_user() or "default",
         role="operator",
-        session_id="v1-api",
+        session_id=ctx_overrides.get("session_id") or "v1-api",
+        team=ctx_overrides.get("team"),
     )
     return (await rt.invoke(module, operation, payload, ctx)).to_dict()
 

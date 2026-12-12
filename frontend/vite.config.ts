@@ -239,6 +239,11 @@ export default defineConfig({
       },
       // Everything else under /api (images, plans, web-search, …) goes to the backend too.
       // More specific /api/* entries above win for their own paths.
+      '/v1': {
+        target: `http://${BACKEND}`,
+        changeOrigin: true,
+        configure: (proxy) => proxy.on('proxyReq', (proxyReq) => proxyReq.setHeader('origin', `http://${BACKEND}`)),
+      },
       '/api': {
         target: `http://${BACKEND}`,
         changeOrigin: true,

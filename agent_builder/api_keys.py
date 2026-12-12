@@ -58,6 +58,7 @@ PLAN_DEFAULT_RPM: dict[str, int] = {
 }
 
 _current_api_key: ContextVar[dict[str, Any] | None] = ContextVar("tectonic_api_key", default=None)
+_module_call_context: ContextVar[dict[str, str | None] | None] = ContextVar("tectonic_module_call_ctx", default=None)
 _rate_lock = threading.Lock()
 _rate_buckets: dict[str, deque[float]] = {}
 
@@ -85,6 +86,19 @@ def as_api_key(key_record: dict[str, Any] | None) -> Iterator[None]:
         yield
     finally:
         _current_api_key.reset(tok)
+
+
+def module_call_context() -> dict[str, str | None] | None:
+    return _module_call_context.get()
+
+
+@contextmanager
+def as_module_call_context(ctx: dict[str, str | None] | None) -> Iterator[None]:
+    tok = _module_call_context.set(ctx)
+    try:
+        yield
+    finally:
+        _module_call_context.reset(tok)
 
 
 def hash_api_key(raw_key: str) -> str:
@@ -413,14 +427,22 @@ def required_scope_for(method: str, path: str) -> str:
         return "keys:manage"
     if p.startswith("/v1/usage"):
         return "keys:manage"
+    if p == "/v1/health":
+        return "agents:read"
     if p == "/v1/chat/completions":
         return "agents:run"
-    if p in ("/v1/models", "/v1/agents") or p.startswith("/v1/agents/") and m == "GET":
+    if p in ("/v1/models", "/v1/agents", "/v1/agents/discover") or p.startswith("/v1/agents/inspect") or (
+        p.startswith("/v1/agents/") and m == "GET"
+    ):
         return "agents:read"
     if p == "/v1/agents/run" or (p.startswith("/v1/agents/") and (p.endswith("/run") or p.endswith("/stop"))):
         return "agents:run"
-    if p == "/v1/agents/build" or p == "/v1/runs/stop":
-        return "agents:run" if p == "/v1/runs/stop" else "agents:write"
+    if p.startswith("/v1/workflows"):
+        return "agents:read" if m == "GET" else "agents:run"
+    if p.startswith("/v1/runs"):
+        return "agents:read" if m == "GET" else "agents:run"
+    if p == "/v1/agents/build":
+        return "agents:write"
     if p.startswith("/v1/agents/") and m in ("POST", "PUT", "PATCH", "DELETE"):
         return "agents:write"
     if p.startswith("/v1/modules"):
