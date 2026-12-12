@@ -873,6 +873,23 @@ class TectonicUserMcpToolset(BaseToolset):
 tectonic_mcp_toolset = TectonicUserMcpToolset()
 
 
+_BUILTIN_SEARCH_AGENTS = frozenset({"google_search_agent", "vertex_ai_search_agent"})
+
+
+def _is_builtin_only_agent(agent: Any, tools: list[Any]) -> bool:
+    """Internal ADK search-grounding wrappers must not mix client function declarations."""
+    if str(getattr(agent, "name", "") or "") in _BUILTIN_SEARCH_AGENTS:
+        return True
+    try:
+        from google.adk.tools.google_search_tool import GoogleSearchTool
+    except ImportError:
+        GoogleSearchTool = ()  # type: ignore[assignment]
+    return any(
+        GoogleSearchTool and isinstance(t, GoogleSearchTool) and not getattr(t, "bypass_multi_tools_limit", False)
+        for t in tools
+    )
+
+
 def bind_mcp_toolset(agent: Any, _seen: set[int] | None = None) -> int:
     """Ensure ``tectonic_mcp_toolset`` is attached to ``agent`` and all sub-agents / AgentTools."""
     from google.adk.agents import LlmAgent
@@ -885,7 +902,7 @@ def bind_mcp_toolset(agent: Any, _seen: set[int] | None = None) -> int:
     changed = 0
     if isinstance(agent, LlmAgent):
         tools = list(getattr(agent, "tools", None) or [])
-        if tectonic_mcp_toolset not in tools:
+        if not _is_builtin_only_agent(agent, tools) and tectonic_mcp_toolset not in tools:
             tools.append(tectonic_mcp_toolset)
             agent.tools = tools
             changed += 1

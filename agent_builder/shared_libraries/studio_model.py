@@ -213,10 +213,43 @@ class StudioModel(BaseLlm):
         except Exception:
             return llm_request
 
+    @staticmethod
+    def _ensure_server_side_tool_invocations(llm_request: LlmRequest) -> LlmRequest:
+        """Enable include_server_side_tool_invocations when mixing Gemini built-in tools and function calling."""
+        cfg = getattr(llm_request, "config", None)
+        tools = getattr(cfg, "tools", None) or []
+        if not tools:
+            return llm_request
+        builtin_fields = (
+            "google_search",
+            "google_search_retrieval",
+            "url_context",
+            "code_execution",
+            "google_maps",
+            "enterprise_web_search",
+        )
+        has_fn = any(getattr(t, "function_declarations", None) for t in tools)
+        has_builtin = any(any(getattr(t, attr, None) is not None for attr in builtin_fields) for t in tools)
+        if not (has_fn and has_builtin):
+            return llm_request
+        tc = getattr(cfg, "tool_config", None)
+        if getattr(tc, "include_server_side_tool_invocations", None) is True:
+            return llm_request
+        copied = llm_request.model_copy(deep=False)
+        copied.config = cfg.model_copy(deep=False)
+        copied.config.tool_config = (
+            tc.model_copy(update={"include_server_side_tool_invocations": True})
+            if tc is not None
+            else types.ToolConfig(include_server_side_tool_invocations=True)
+        )
+        return copied
+
     async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False) -> AsyncGenerator[LlmResponse, None]:
         delegate = self.current()[0]  # pinned for this call even if the user switches meanwhile
         to_claude = isinstance(delegate, AnthropicLlm)
         llm_request = self._apply_org_tone(llm_request)
+        if not to_claude:
+            llm_request = self._ensure_server_side_tool_invocations(llm_request)
         llm_request.model = delegate.model
         llm_request.contents = self._portable_history(list(llm_request.contents or []), to_claude)
         async for response in delegate.generate_content_async(llm_request, stream):

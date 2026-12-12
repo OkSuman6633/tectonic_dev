@@ -71,6 +71,45 @@ steps:
             SECRETS="$${SECRETS},$${ENV_KEY}=$${SEC_NAME}:latest"
           fi
         done
+        printf '%s\n' \
+          'GEMINI_MODEL: "gemini-4-hydrogen"' \
+          'BUILDER_MODEL: "gemini-4-hydrogen"' \
+          'MODEL_NAME: "gemini-4-hydrogen"' \
+          'TECTONIC_DEFAULT_MODEL: "gemini-4-hydrogen"' \
+          'TECTONIC_DYNAMIC_ROUTING: "on"' \
+          'TECTONIC_ROUTER_MODEL: "gemini-3.5-flash-lite"' \
+          'TECTONIC_ALLOWED_MODELS: ""' \
+          'TECTONIC_ENV: "development"' \
+          'AGENT_BUILDER_TRACE_LEVEL: "INFO"' \
+          'AGENT_BUILDER_OTEL_CONSOLE: "0"' \
+          'ADK_SUPPRESS_GEMINI_LITELLM_WARNINGS: "true"' \
+          'TECTONIC_DATA_DIR: "/app/data"' \
+          'AGENT_BUILDER_OUTPUT_DIR: "/app/generated_agents"' \
+          'AGENT_BUILDER_LOG_DIR: "/app/logs"' \
+          'TECTONIC_AUTH: "on"' \
+          'TECTONIC_AUTH_HYDRATE: "on"' \
+          'TECTONIC_SUPER_ADMINS: ""' \
+          'TECTONIC_ADMINS: ""' \
+          'TECTONIC_EMAIL_OTP_REQUIRED: "on"' \
+          'TECTONIC_SMTP_HOST: "smtp.gmail.com"' \
+          'TECTONIC_SMTP_PORT: "465"' \
+          'TECTONIC_SENDER_EMAIL: ""' \
+          'TECTONIC_SENDER_NAME: "Tectonic Agent Studio"' \
+          'TAVILY_API_KEY: ""' \
+          'APIFY_SEARCH_ACTOR: "apify/google-search-scraper"' \
+          'TECTONIC_IMAGE_MODEL: "gemini-2.5-flash-image"' \
+          'TECTONIC_SVG_MODEL: "claude-opus-5-5"' \
+          'TECTONIC_IMAGE_API_KEY: ""' \
+          'TECTONIC_MEDIA_PATH: "/app/generated_agents/_platform/media"' \
+          'TECTONIC_BILLING_MODE: "demo"' \
+          'TECTONIC_ALLOW_BILLING_SWITCH: "true"' \
+          'TECTONIC_PSP_PROVIDER: "razorpay"' \
+          'TECTONIC_REDIRECT_LIVE_TO_DEMO: "false"' \
+          'TECTONIC_INR_TAX_RATE: "0.18"' \
+          'TECTONIC_USD_TAX_RATE: "0.10"' \
+          "TECTONIC_GCS_BUCKET: \"$${STATE_BUCKET}\"" \
+          'TECTONIC_GCS_PREFIX: "tectonic-state"' \
+          > /tmp/cloudrun_env.yaml
         gcloud run deploy "${_SERVICE_NAME}" \
           --image "gcr.io/$PROJECT_ID/tectonic:latest" \
           --region "${_REGION}" \
@@ -82,7 +121,7 @@ steps:
           --timeout 3600 \
           --port 8080 \
           --set-secrets "$${SECRETS}" \
-          --set-env-vars "GEMINI_MODEL=gemini-4-hydrogen,BUILDER_MODEL=gemini-4-hydrogen,MODEL_NAME=gemini-4-hydrogen,TECTONIC_DEFAULT_MODEL=gemini-4-hydrogen,TECTONIC_DYNAMIC_ROUTING=on,TECTONIC_ROUTER_MODEL=gemini-3.5-flash-lite,TECTONIC_EMAIL_OTP_REQUIRED=on,TECTONIC_BILLING_MODE=demo,ADK_SUPPRESS_GEMINI_LITELLM_WARNINGS=true,TECTONIC_DATA_DIR=/app/data,TECTONIC_GCS_BUCKET=$${STATE_BUCKET}"
+          --env-vars-file /tmp/cloudrun_env.yaml
 
 options:
   logging: CLOUD_LOGGING_ONLY
